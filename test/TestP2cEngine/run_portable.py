@@ -416,6 +416,22 @@ int main(int argc, char** argv) {
     auto sel_emoji = weasel::SelectRerankCandidates(
         {"今天", "今日", "\xf0\x9f\x98\x84"}, 2);
     assert(sel_emoji == (std::vector<size_t>{0, 1}));
+
+    // Partial-selection takeover: accept any length of pure Chinese candidates.
+    auto sel_any = weasel::SelectRerankCandidatesAnyLength(
+        {"观赏眼前", "观赏", "关上", "观"});
+    assert(sel_any == (std::vector<size_t>{0, 1, 2, 3}));
+
+    auto sel_any_mix = weasel::SelectRerankCandidatesAnyLength(
+        {"明天一起去", "tomorrow", "明天", "\xf0\x9f\x98\x84", "明"});
+    assert(sel_any_mix == (std::vector<size_t>{0, 2, 4}));
+
+    assert(weasel::SelectRerankCandidatesAnyLength(
+               {"hello", "喝了", "河洛"})
+               .empty());
+    assert(weasel::SelectRerankCandidatesAnyLength(
+               {"明天", "hello"})
+               .empty());
   }
 
   std::cout<<"P2cEngine worker: all tests passed\n";

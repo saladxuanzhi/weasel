@@ -60,8 +60,21 @@ static void UpdateRerankMenuItem(HMENU hMenu, LANGID langid, bool enabled) {
   } else {
     label = enabled ? L"Disable rerank model (&M)" : L"Enable rerank model (&M)";
   }
-  ::ModifyMenuW(hMenu, ID_WEASELTRAY_TOGGLE_RERANK, MF_BYCOMMAND | MF_STRING,
-                ID_WEASELTRAY_TOGGLE_RERANK, label);
+  if (!::ModifyMenuW(hMenu, ID_WEASELTRAY_TOGGLE_RERANK,
+                     MF_BYCOMMAND | MF_STRING, ID_WEASELTRAY_TOGGLE_RERANK,
+                     label)) {
+    const int count = ::GetMenuItemCount(hMenu);
+    int insert_pos = count >= 0 ? count : 0;
+    for (int i = 0; i < count; ++i) {
+      if (::GetMenuItemID(hMenu, i) == ID_WEASELTRAY_SYNC) {
+        insert_pos = i + 1;
+        break;
+      }
+    }
+    ::InsertMenuW(hMenu, static_cast<UINT>(insert_pos),
+                  MF_BYPOSITION | MF_STRING, ID_WEASELTRAY_TOGGLE_RERANK,
+                  label);
+  }
 }
 
 CLangBarItemButton::CLangBarItemButton(com_ptr<WeaselTSF> pTextService,
@@ -199,10 +212,17 @@ STDMETHODIMP CLangBarItemButton::OnClick(TfLBIClick click,
 }
 
 STDMETHODIMP CLangBarItemButton::InitMenu(ITfMenu* pMenu) {
-  HMENU menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP));
+  LANGID langid = get_language_id();
+  HMENU menu;
+  if (langid == TEXTSERVICE_LANGID_HANS) {
+    menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP_HANS));
+  } else if (langid == TEXTSERVICE_LANGID_HANT) {
+    menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP_HANT));
+  } else {
+    menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP));
+  }
   HMENU popupMenu = GetSubMenu(menu, 0);
-  UpdateRerankMenuItem(popupMenu, get_language_id(),
-                       _pTextService->_IsRerankEnabled());
+  UpdateRerankMenuItem(popupMenu, langid, _pTextService->_IsRerankEnabled());
   HMENU2ITfMenu(popupMenu, pMenu);
   DestroyMenu(menu);
   return S_OK;

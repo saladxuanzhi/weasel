@@ -196,6 +196,20 @@ FunctionEnd
 ; overwrite the old one automatically)
 InstallDirRegKey HKLM "Software\Rime\Weasel" "InstallDir"
 
+; 如果目标 DLL 仍被宿主进程占用而无法直接删除，则改名并在重启后清理，避免覆盖升级 silently 跳过
+!macro RenameIfLocked FILENAME
+  ${If} ${FileExists} "$INSTDIR\${FILENAME}"
+    Delete "$INSTDIR\${FILENAME}"
+    ${If} ${FileExists} "$INSTDIR\${FILENAME}"
+      GetTempFileName $R2 "$INSTDIR"
+      Delete "$R2"
+      Rename "$INSTDIR\${FILENAME}" "$R2"
+      Delete /REBOOTOK "$R2"
+      SetRebootFlag true
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 ; The stuff to install
 Section "Weasel"
 
@@ -234,13 +248,18 @@ program_files:
   File "rime-install-config.bat"
   File "start_service.bat"
   File "stop_service.bat"
+  !insertmacro RenameIfLocked "weasel.dll"
   File "weasel.dll"
   ${If} ${RunningX64}
+    !insertmacro RenameIfLocked "weaselx64.dll"
     File "weaselx64.dll"
   ${EndIf}
   ${If} ${IsNativeARM64}
+    !insertmacro RenameIfLocked "weaselARM.dll"
     File /nonfatal "weaselARM.dll"
+    !insertmacro RenameIfLocked "weaselARM64.dll"
     File /nonfatal "weaselARM64.dll"
+    !insertmacro RenameIfLocked "weaselARM64X.dll"
     File /nonfatal "weaselARM64X.dll"
   ${EndIf}
   ; install x64 build for NativeARM64_WINDOWS11 and NativeAMD64_WINDOWS11

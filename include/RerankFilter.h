@@ -166,4 +166,23 @@ inline std::vector<size_t> SelectRerankCandidates(
   return eligible;
 }
 
+// 分段选词（sel_start > 0）时由重排模型完整接管所有纯中文候选（不论长度）；
+// 若首位不是纯中文或纯中文候选不足 2 条，则跳过。
+inline std::vector<size_t> SelectRerankCandidatesAnyLength(
+    const std::vector<std::string>& cand_utf8) {
+  std::vector<size_t> eligible;
+  if (cand_utf8.size() < 2)
+    return eligible;
+  if (!IsPureChineseUtf8(cand_utf8[0]))
+    return eligible;
+
+  for (size_t i = 0; i < cand_utf8.size(); ++i) {
+    if (IsPureChineseUtf8(cand_utf8[i]))
+      eligible.push_back(i);
+  }
+  if (eligible.size() < 2)
+    eligible.clear();
+  return eligible;
+}
+
 }  // namespace weasel

@@ -2160,6 +2160,7 @@ void RimeWithWeaselHandler::_P2cInject(WeaselSessionId ipc_id,
     std::string in_comp_prefix;
     weasel::RerankPreedit parsed;
     bool parsed_ok = false;
+    bool partial_takeover = false;
     {
       RIME_STRUCT(RimeContext, ctx);
       if (rime_api->get_context(session_id, &ctx)) {
@@ -2169,9 +2170,12 @@ void RimeWithWeaselHandler::_P2cInject(WeaselSessionId ipc_id,
               ctx.composition.sel_start >= 0
                   ? static_cast<size_t>(ctx.composition.sel_start)
                   : 0;
-          if (sel_start == 0) {
-            parsed_ok = weasel::ParseRerankPreedit(preedit, &parsed);
-          }
+          if (sel_start > preedit.size())
+            sel_start = preedit.size();
+          in_comp_prefix = preedit.substr(0, sel_start);
+          partial_takeover = (sel_start > 0);
+          parsed_ok =
+              weasel::ParseRerankPreedit(preedit.substr(sel_start), &parsed);
         }
         rime_api->free_context(&ctx);
       }
@@ -2184,8 +2188,10 @@ void RimeWithWeaselHandler::_P2cInject(WeaselSessionId ipc_id,
       cand_utf8.reserve(top_k);
       for (size_t i = 0; i < top_k; ++i)
         cand_utf8.push_back(wtou8(unescape_string(cinfo.candies[i].str)));
-      eligible =
-          weasel::SelectRerankCandidates(cand_utf8, parsed.syllables.size());
+      eligible = partial_takeover
+                     ? weasel::SelectRerankCandidatesAnyLength(cand_utf8)
+                     : weasel::SelectRerankCandidates(cand_utf8,
+                                                      parsed.syllables.size());
     }
 
     if (eligible.size() >= 2) {
@@ -2201,6 +2207,19 @@ void RimeWithWeaselHandler::_P2cInject(WeaselSessionId ipc_id,
 
       std::vector<double> combined(eligible.size(), 0.0);
       bool have_scores = false;
+
+      auto score_tri_term = [&](size_t k, const std::vector<double>& tri_scores,
+                                bool has_tri) -> double {
+        if (!has_tri)
+          return 0.0;
+        if (!partial_takeover)
+          return m_trigram_weight * tri_scores[k];
+        const size_t cp = weasel::CountUtf8Codepoints(eligible_cands[k]);
+        const double normalized =
+            cp > 0 ? (tri_scores[k] / static_cast<double>(cp)) * 2.0
+                   : tri_scores[k];
+        return m_trigram_weight * normalized;
+      };
 
       if (want_zhiyi) {
         std::string zhiyi_id = effective_context + "\n" + parsed.keys;
@@ -2222,22 +2241,30 @@ void RimeWithWeaselHandler::_P2cInject(WeaselSessionId ipc_id,
               m_p2c.ScoreTrigram(effective_context, eligible_cands, &tri_scores) &&
               tri_scores.size() == eligible_cands.size();
           if (has_zhiyi) {
-            const double lm_prior_scale =
-                parsed.syllables.size() >= 3 ? 0.5 : 1.0;
-            for (size_t k = 0; k < eligible.size(); ++k) {
-              const size_t orig_rank = eligible[k];
-              combined[k] =
-                  m_zhiyi_weight * zhiyi_scores[k] +
-                  lm_prior_scale *
-                      ((has_tri ? m_trigram_weight * tri_scores[k] : 0.0) +
-                       CHINESE_RANK_LOG_PROB[orig_rank]);
+            if (partial_takeover) {
+              for (size_t k = 0; k < eligible.size(); ++k) {
+                combined[k] = m_zhiyi_weight * zhiyi_scores[k] +
+                              score_tri_term(k, tri_scores, has_tri);
+              }
+            } else {
+              const double lm_prior_scale =
+                  parsed.syllables.size() >= 3 ? 0.5 : 1.0;
+              for (size_t k = 0; k < eligible.size(); ++k) {
+                const size_t orig_rank = eligible[k];
+                combined[k] =
+                    m_zhiyi_weight * zhiyi_scores[k] +
+                    lm_prior_scale *
+                        (score_tri_term(k, tri_scores, has_tri) +
+                         CHINESE_RANK_LOG_PROB[orig_rank]);
+              }
             }
             have_scores = true;
           } else if (has_tri) {
             for (size_t k = 0; k < eligible.size(); ++k) {
               const size_t orig_rank = eligible[k];
-              combined[k] = m_trigram_weight * tri_scores[k] +
-                            CHINESE_RANK_LOG_PROB[orig_rank];
+              combined[k] = score_tri_term(k, tri_scores, true) +
+                            (partial_takeover ? 0.0
+                                              : CHINESE_RANK_LOG_PROB[orig_rank]);
             }
             have_scores = true;
           }
@@ -2272,8 +2299,9 @@ void RimeWithWeaselHandler::_P2cInject(WeaselSessionId ipc_id,
             tri_scores.size() == eligible_cands.size()) {
           for (size_t k = 0; k < eligible.size(); ++k) {
             const size_t orig_rank = eligible[k];
-            combined[k] = m_trigram_weight * tri_scores[k] +
-                          CHINESE_RANK_LOG_PROB[orig_rank];
+            combined[k] = score_tri_term(k, tri_scores, true) +
+                          (partial_takeover ? 0.0
+                                            : CHINESE_RANK_LOG_PROB[orig_rank]);
           }
           have_scores = true;
         }
