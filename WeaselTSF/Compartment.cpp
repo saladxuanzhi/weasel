@@ -253,6 +253,8 @@ HRESULT WeaselTSF::_HandleCompartment(REFGUID guidCompartment) {
       _EnableLanguageBar(isOpen);
       _UpdateLanguageBar(_status);
     } else {
+      if (!_isForeground || ::GetTickCount64() < _conversionGuardUntil)
+        return S_OK;
       _status.ascii_mode = !_status.ascii_mode;
       _SetKeyboardOpen(true);
       if (_pLangBarButton && _pLangBarButton->IsLangBarDisabled())
@@ -266,6 +268,8 @@ HRESULT WeaselTSF::_HandleCompartment(REFGUID guidCompartment) {
     }
   } else if (IsEqualGUID(guidCompartment,
                          GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION)) {
+    if (!_isForeground || ::GetTickCount64() < _conversionGuardUntil)
+      return S_OK;
     BOOL isOpen = _IsKeyboardOpen();
     if (isOpen) {
       weasel::ResponseParser parser(NULL, NULL, &_status, NULL,

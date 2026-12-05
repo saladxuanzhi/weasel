@@ -13,6 +13,8 @@
 namespace {
 
 typedef void P2cHandle;
+typedef void TrigramHandle;
+typedef void ZhiyiHandle;
 
 struct P2cCandidate {
   char* text;
@@ -53,15 +55,51 @@ struct P2cEngine::Impl {
     unsigned long long seq = 0;
   };
 
+  // 一条算好的致一结果：与当时登记的 identity 绑在一起
+  struct ZhiyiStored {
+    std::string identity;
+    std::vector<double> scores;
+    unsigned long long seq = 0;
+  };
+
   typedef const char* (__cdecl *LastErrorFn)(void);
   typedef P2cHandle* (__cdecl *LoadFn)(const char*);
   typedef void (__cdecl *FreeFn)(P2cHandle*);
   typedef int (__cdecl *ConvertFn)(P2cHandle*, const char*, int, int, P2cCandidate**);
   typedef void (__cdecl *FreeCandidatesFn)(P2cCandidate*, int);
+  typedef int (__cdecl *P2cScoreFn)(P2cHandle*,
+                                    const char*,
+                                    const char* const*,
+                                    int,
+                                    double*);
+
+  typedef TrigramHandle* (__cdecl *TrigramLoadFn)(const char*);
+  typedef void (__cdecl *TrigramFreeFn)(TrigramHandle*);
+  typedef int (__cdecl *TrigramScoreFn)(TrigramHandle*,
+                                        const char*,
+                                        const char* const*,
+                                        int,
+                                        double*);
+  typedef int (__cdecl *TrigramLastWordFn)(TrigramHandle*,
+                                           const char*,
+                                           char*,
+                                           int);
+
+  typedef ZhiyiHandle* (__cdecl *ZhiyiLoadFn)(const char*);
+  typedef void (__cdecl *ZhiyiFreeFn)(ZhiyiHandle*);
+  typedef int (__cdecl *ZhiyiScoreFn)(ZhiyiHandle*,
+                                      const char*,
+                                      const char*,
+                                      const char* const*,
+                                      const char* const*,
+                                      int,
+                                      double*);
 
   Config config;
   void* module = nullptr;
   P2cHandle* handle = nullptr;
+  TrigramHandle* trigram_handle = nullptr;
+  ZhiyiHandle* zhiyi_handle = nullptr;
   std::wstring error;
 
   LastErrorFn last_error = nullptr;
@@ -69,6 +107,16 @@ struct P2cEngine::Impl {
   FreeFn free = nullptr;
   ConvertFn convert = nullptr;
   FreeCandidatesFn free_candidates = nullptr;
+  P2cScoreFn p2c_score = nullptr;
+
+  TrigramLoadFn trigram_load = nullptr;
+  TrigramFreeFn trigram_free = nullptr;
+  TrigramScoreFn trigram_score_candidates = nullptr;
+  TrigramLastWordFn trigram_last_word = nullptr;
+
+  ZhiyiLoadFn zhiyi_load = nullptr;
+  ZhiyiFreeFn zhiyi_free = nullptr;
+  ZhiyiScoreFn zhiyi_score_candidates = nullptr;
 
   std::thread worker;
   mutable std::mutex mutex;
@@ -80,8 +128,20 @@ struct P2cEngine::Impl {
   std::string request_keys;
   unsigned long long request_seq = 0;
   unsigned long long done_seq = 0;
+  std::chrono::steady_clock::time_point request_time{};
+
+  uintptr_t zhiyi_request_key = 0;
+  std::string zhiyi_request_identity;
+  std::string zhiyi_request_context;
+  std::string zhiyi_request_keys;
+  std::vector<std::string> zhiyi_request_candidates;
+  std::vector<std::string> zhiyi_request_syllables;
+  unsigned long long zhiyi_request_seq = 0;
+  unsigned long long zhiyi_done_seq = 0;
+  std::chrono::steady_clock::time_point zhiyi_request_time{};
 
   std::map<uintptr_t, Stored> results;
+  std::map<uintptr_t, ZhiyiStored> zhiyi_results;
 
   ReadyCallback ready = nullptr;
   void* ready_context = nullptr;
@@ -97,8 +157,58 @@ bool P2cEngine::available() const {
   return m_impl->handle != nullptr;
 }
 
+bool P2cEngine::trigram_available() const {
+  return m_impl->trigram_handle != nullptr;
+}
+
+bool P2cEngine::zhiyi_available() const {
+  return m_impl->zhiyi_handle != nullptr;
+}
+
 std::wstring P2cEngine::error() const {
   return m_impl->error;
+}
+
+bool P2cEngine::ScoreTrigram(const std::string& context_utf8,
+                             const std::vector<std::string>& candidates_utf8,
+                             std::vector<double>* out_scores) const {
+  if (m_impl->trigram_handle == nullptr ||
+      m_impl->trigram_score_candidates == nullptr ||
+      candidates_utf8.empty() || !out_scores)
+    return false;
+  std::vector<const char*> ptrs;
+  ptrs.reserve(candidates_utf8.size());
+  for (const auto& c : candidates_utf8)
+    ptrs.push_back(c.c_str());
+  out_scores->assign(candidates_utf8.size(), 0.0);
+  int ret = m_impl->trigram_score_candidates(
+      m_impl->trigram_handle, context_utf8.c_str(), ptrs.data(),
+      static_cast<int>(ptrs.size()), out_scores->data());
+  if (ret < 0) {
+    out_scores->clear();
+    return false;
+  }
+  return true;
+}
+
+bool P2cEngine::ScoreP2c(const std::string& keys,
+                         const std::vector<std::string>& candidates_utf8,
+                         std::vector<double>* out_scores) const {
+  if (m_impl->handle == nullptr || m_impl->p2c_score == nullptr ||
+      keys.empty() || candidates_utf8.empty() || !out_scores)
+    return false;
+  std::vector<const char*> ptrs;
+  ptrs.reserve(candidates_utf8.size());
+  for (const auto& c : candidates_utf8)
+    ptrs.push_back(c.c_str());
+  out_scores->assign(candidates_utf8.size(), 0.0);
+  int ret = m_impl->p2c_score(m_impl->handle, keys.c_str(), ptrs.data(),
+                              static_cast<int>(ptrs.size()), out_scores->data());
+  if (ret < 0) {
+    out_scores->clear();
+    return false;
+  }
+  return true;
 }
 
 void P2cEngine::SetReadyCallback(ReadyCallback cb, void* context) {
@@ -123,8 +233,13 @@ bool P2cEngine::Start(const Config& config) {
   m_impl->config = config;
   m_impl->error.clear();
 
-  if (config.dll_path.empty() || config.model_path.empty()) {
-    m_impl->error = L"没有配置 dll 或模型路径";
+  if (config.dll_path.empty()) {
+    m_impl->error = L"没有配置 dll 路径";
+    return false;
+  }
+  if (config.model_path.empty() && config.trigram_model_path.empty() &&
+      config.zhiyi_model_dir.empty()) {
+    m_impl->error = L"没有配置模型路径";
     return false;
   }
 
@@ -136,37 +251,78 @@ bool P2cEngine::Start(const Config& config) {
   }
   m_impl->module = module;
 
-  bool ok = true;
-  auto bind = [&](auto& fn, const char* name) {
+  auto opt_bind = [&](auto& fn, const char* name) {
     fn = reinterpret_cast<std::decay_t<decltype(fn)>>(
         ::GetProcAddress(module, name));
-    if (!fn) {
-      m_impl->error = L"dll 里找不到 " + UTF8toUTF16(name);
-      ok = false;
-    }
   };
-  bind(m_impl->last_error, "p2c_last_error");
-  bind(m_impl->load, "p2c_load");
-  bind(m_impl->free, "p2c_free");
-  bind(m_impl->convert, "p2c_convert");
-  bind(m_impl->free_candidates, "p2c_candidates_free");
-  if (!ok) {
-    Stop();
-    return false;
+  opt_bind(m_impl->last_error, "p2c_last_error");
+  opt_bind(m_impl->load, "p2c_load");
+  opt_bind(m_impl->free, "p2c_free");
+  opt_bind(m_impl->convert, "p2c_convert");
+  opt_bind(m_impl->free_candidates, "p2c_candidates_free");
+  opt_bind(m_impl->p2c_score, "p2c_score");
+
+  opt_bind(m_impl->trigram_load, "trigram_load");
+  opt_bind(m_impl->trigram_free, "trigram_free");
+  opt_bind(m_impl->trigram_score_candidates, "trigram_score_candidates");
+  opt_bind(m_impl->trigram_last_word, "trigram_last_word");
+
+  opt_bind(m_impl->zhiyi_load, "zhiyi_load");
+  opt_bind(m_impl->zhiyi_free, "zhiyi_free");
+  opt_bind(m_impl->zhiyi_score_candidates, "zhiyi_score_candidates");
+
+  std::wstring first_err;
+  auto record_err = [&](const std::wstring& msg) {
+    if (first_err.empty())
+      first_err = msg;
+  };
+
+  if (!config.model_path.empty()) {
+    if (m_impl->load && m_impl->free && m_impl->convert &&
+        m_impl->free_candidates) {
+      std::string model_utf8 = UTF16toUTF8(config.model_path);
+      m_impl->handle = m_impl->load(model_utf8.c_str());
+      if (!m_impl->handle) {
+        const char* reason = m_impl->last_error ? m_impl->last_error() : "";
+        record_err(L"加载模型失败：" + UTF8toUTF16(reason));
+      }
+    } else {
+      record_err(L"dll 里找不到 p2c 导出函数");
+    }
   }
 
-  std::string model_utf8 = UTF16toUTF8(config.model_path);
-  m_impl->handle = m_impl->load(model_utf8.c_str());
-  if (!m_impl->handle) {
-    const char* reason = m_impl->last_error ? m_impl->last_error() : "";
-    m_impl->error = L"加载模型失败：" + UTF8toUTF16(reason);
+  if (!config.trigram_model_path.empty() && m_impl->trigram_load &&
+      m_impl->trigram_free && m_impl->trigram_score_candidates) {
+    std::string trigram_utf8 = UTF16toUTF8(config.trigram_model_path);
+    m_impl->trigram_handle = m_impl->trigram_load(trigram_utf8.c_str());
+    if (!m_impl->trigram_handle) {
+      const char* reason = m_impl->last_error ? m_impl->last_error() : "";
+      record_err(L"加载 trigram 模型失败：" + UTF8toUTF16(reason));
+    }
+  }
+
+  if (!config.zhiyi_model_dir.empty() && m_impl->zhiyi_load &&
+      m_impl->zhiyi_free && m_impl->zhiyi_score_candidates) {
+    std::string zhiyi_utf8 = UTF16toUTF8(config.zhiyi_model_dir);
+    m_impl->zhiyi_handle = m_impl->zhiyi_load(zhiyi_utf8.c_str());
+    if (!m_impl->zhiyi_handle) {
+      const char* reason = m_impl->last_error ? m_impl->last_error() : "";
+      record_err(L"加载 zhiyi 模型失败：" + UTF8toUTF16(reason));
+    }
+  }
+
+  if (!m_impl->handle && !m_impl->trigram_handle && !m_impl->zhiyi_handle) {
+    m_impl->error =
+        first_err.empty() ? L"未能加载任何模型或 dll 缺少对应导出" : first_err;
     Stop();
     return false;
   }
 
   m_impl->stopping = false;
   m_impl->done_seq = m_impl->request_seq;
-  m_impl->worker = std::thread(&P2cEngine::_Worker, this);
+  m_impl->zhiyi_done_seq = m_impl->zhiyi_request_seq;
+  if (m_impl->handle || m_impl->zhiyi_handle)
+    m_impl->worker = std::thread(&P2cEngine::_Worker, this);
   return true;
 }
 
@@ -182,10 +338,23 @@ void P2cEngine::Stop() {
   {
     std::lock_guard<std::mutex> lock(m_impl->mutex);
     m_impl->results.clear();
+    m_impl->zhiyi_results.clear();
+    m_impl->request_keys.clear();
+    m_impl->zhiyi_request_identity.clear();
+    m_impl->zhiyi_request_context.clear();
+    m_impl->zhiyi_request_keys.clear();
+    m_impl->zhiyi_request_candidates.clear();
+    m_impl->zhiyi_request_syllables.clear();
   }
   if (m_impl->handle && m_impl->free)
     m_impl->free(m_impl->handle);
   m_impl->handle = nullptr;
+  if (m_impl->trigram_handle && m_impl->trigram_free)
+    m_impl->trigram_free(m_impl->trigram_handle);
+  m_impl->trigram_handle = nullptr;
+  if (m_impl->zhiyi_handle && m_impl->zhiyi_free)
+    m_impl->zhiyi_free(m_impl->zhiyi_handle);
+  m_impl->zhiyi_handle = nullptr;
   if (m_impl->module)
     ::FreeLibrary((HMODULE)m_impl->module);
   m_impl->module = nullptr;
@@ -194,6 +363,14 @@ void P2cEngine::Stop() {
   m_impl->free = nullptr;
   m_impl->convert = nullptr;
   m_impl->free_candidates = nullptr;
+  m_impl->p2c_score = nullptr;
+  m_impl->trigram_load = nullptr;
+  m_impl->trigram_free = nullptr;
+  m_impl->trigram_score_candidates = nullptr;
+  m_impl->trigram_last_word = nullptr;
+  m_impl->zhiyi_load = nullptr;
+  m_impl->zhiyi_free = nullptr;
+  m_impl->zhiyi_score_candidates = nullptr;
 }
 
 void P2cEngine::Request(uintptr_t session_key, const std::string& keys) {
@@ -203,7 +380,31 @@ void P2cEngine::Request(uintptr_t session_key, const std::string& keys) {
     std::lock_guard<std::mutex> lock(m_impl->mutex);
     m_impl->request_key = session_key;
     m_impl->request_keys = keys;
+    m_impl->request_time = std::chrono::steady_clock::now();
     ++m_impl->request_seq;
+  }
+  m_impl->cv.notify_one();
+}
+
+void P2cEngine::RequestZhiyi(uintptr_t session_key,
+                             const std::string& identity,
+                             const std::string& context_utf8,
+                             const std::string& keys,
+                             const std::vector<std::string>& candidates_utf8,
+                             const std::vector<std::string>& syllables_utf8) {
+  if (m_impl->zhiyi_handle == nullptr || m_impl->zhiyi_score_candidates == nullptr ||
+      candidates_utf8.empty())
+    return;
+  {
+    std::lock_guard<std::mutex> lock(m_impl->mutex);
+    m_impl->zhiyi_request_key = session_key;
+    m_impl->zhiyi_request_identity = identity;
+    m_impl->zhiyi_request_context = context_utf8;
+    m_impl->zhiyi_request_keys = keys;
+    m_impl->zhiyi_request_candidates = candidates_utf8;
+    m_impl->zhiyi_request_syllables = syllables_utf8;
+    m_impl->zhiyi_request_time = std::chrono::steady_clock::now();
+    ++m_impl->zhiyi_request_seq;
   }
   m_impl->cv.notify_one();
 }
@@ -215,6 +416,11 @@ void P2cEngine::Clear(uintptr_t session_key) {
     ++m_impl->request_seq;
     m_impl->done_seq = m_impl->request_seq;
   }
+  m_impl->zhiyi_results.erase(session_key);
+  if (m_impl->zhiyi_request_key == session_key) {
+    ++m_impl->zhiyi_request_seq;
+    m_impl->zhiyi_done_seq = m_impl->zhiyi_request_seq;
+  }
 }
 
 void P2cEngine::ClearAll() {
@@ -222,6 +428,9 @@ void P2cEngine::ClearAll() {
   m_impl->results.clear();
   ++m_impl->request_seq;
   m_impl->done_seq = m_impl->request_seq;
+  m_impl->zhiyi_results.clear();
+  ++m_impl->zhiyi_request_seq;
+  m_impl->zhiyi_done_seq = m_impl->zhiyi_request_seq;
 }
 
 bool P2cEngine::Result(uintptr_t session_key,
@@ -236,74 +445,161 @@ bool P2cEngine::Result(uintptr_t session_key,
   return true;
 }
 
+bool P2cEngine::ZhiyiResult(uintptr_t session_key,
+                            const std::string& identity,
+                            std::vector<double>* out_scores) const {
+  std::lock_guard<std::mutex> lock(m_impl->mutex);
+  auto it = m_impl->zhiyi_results.find(session_key);
+  if (it == m_impl->zhiyi_results.end() || it->second.identity != identity)
+    return false;
+  if (out_scores)
+    *out_scores = it->second.scores;
+  return true;
+}
+
 void P2cEngine::_Worker() {
   const int debounce =
       m_impl->config.debounce_ms > 0 ? m_impl->config.debounce_ms : 80;
   const int beam = m_impl->config.beam > 0 ? m_impl->config.beam : 5;
 
   for (;;) {
+    bool run_zhiyi = false;
     uintptr_t key = 0;
     std::string keys;
     unsigned long long seq = 0;
-    std::vector<std::wstring> texts;
+
+    std::string zhiyi_identity;
+    std::string zhiyi_context;
+    std::vector<std::string> zhiyi_candidates;
+    std::vector<std::string> zhiyi_syllables;
 
     {
       std::unique_lock<std::mutex> lock(m_impl->mutex);
       m_impl->cv.wait(lock, [this] {
-        return m_impl->stopping || m_impl->request_seq != m_impl->done_seq;
+        return m_impl->stopping ||
+               (m_impl->handle != nullptr &&
+                m_impl->request_seq != m_impl->done_seq) ||
+               (m_impl->zhiyi_handle != nullptr &&
+                m_impl->zhiyi_request_seq != m_impl->zhiyi_done_seq);
       });
       if (m_impl->stopping)
         return;
 
-      // 防抖：这段时间里又来新请求就重新等
-      seq = m_impl->request_seq;
-      key = m_impl->request_key;
-      keys = m_impl->request_keys;
-      bool interrupted = m_impl->cv.wait_for(
-          lock, std::chrono::milliseconds(debounce), [this, seq] {
-            return m_impl->stopping || m_impl->request_seq != seq;
-          });
-      if (m_impl->stopping)
-        return;
-      if (interrupted)
+      const bool p2c_pending =
+          m_impl->handle != nullptr && m_impl->request_seq != m_impl->done_seq;
+      const bool zhiyi_pending = m_impl->zhiyi_handle != nullptr &&
+                                 m_impl->zhiyi_request_seq != m_impl->zhiyi_done_seq;
+      if (!p2c_pending && !zhiyi_pending)
         continue;
 
-      // 到此为止没有新请求，这条可以算了
-      m_impl->done_seq = seq;
+      if (zhiyi_pending &&
+          (!p2c_pending ||
+           m_impl->zhiyi_request_time <= m_impl->request_time)) {
+        run_zhiyi = true;
+        seq = m_impl->zhiyi_request_seq;
+        key = m_impl->zhiyi_request_key;
+        const auto deadline =
+            m_impl->zhiyi_request_time + std::chrono::milliseconds(debounce);
+        bool interrupted =
+            m_impl->cv.wait_until(lock, deadline, [this, seq] {
+              return m_impl->stopping || m_impl->zhiyi_request_seq != seq;
+            });
+        if (m_impl->stopping)
+          return;
+        if (interrupted)
+          continue;
+
+        m_impl->zhiyi_done_seq = seq;
+        zhiyi_identity = m_impl->zhiyi_request_identity;
+        zhiyi_context = m_impl->zhiyi_request_context;
+        keys = m_impl->zhiyi_request_keys;
+        zhiyi_candidates = m_impl->zhiyi_request_candidates;
+        zhiyi_syllables = m_impl->zhiyi_request_syllables;
+      } else {
+        run_zhiyi = false;
+        seq = m_impl->request_seq;
+        key = m_impl->request_key;
+        keys = m_impl->request_keys;
+        const auto deadline =
+            m_impl->request_time + std::chrono::milliseconds(debounce);
+        bool interrupted =
+            m_impl->cv.wait_until(lock, deadline, [this, seq] {
+              return m_impl->stopping || m_impl->request_seq != seq;
+            });
+        if (m_impl->stopping)
+          return;
+        if (interrupted)
+          continue;
+
+        m_impl->done_seq = seq;
+      }
       lock.unlock();
 
-      P2cCandidate* cands = nullptr;
-      int n = m_impl->convert(m_impl->handle, keys.c_str(), beam,
-                              m_impl->config.max_chars, &cands);
-      if (n > 0 && cands) {
-        texts.reserve(n);
-        for (int i = 0; i < n; ++i) {
-          if (cands[i].text)
-            texts.push_back(UTF8toUTF16(cands[i].text));
+      if (run_zhiyi) {
+        std::vector<const char*> cand_ptrs;
+        std::vector<const char*> syl_ptrs;
+        cand_ptrs.reserve(zhiyi_candidates.size());
+        syl_ptrs.reserve(zhiyi_candidates.size());
+        for (size_t i = 0; i < zhiyi_candidates.size(); ++i) {
+          cand_ptrs.push_back(zhiyi_candidates[i].c_str());
+          syl_ptrs.push_back(
+              i < zhiyi_syllables.size() ? zhiyi_syllables[i].c_str() : "");
         }
-        m_impl->free_candidates(cands, n);
+        std::vector<double> scores(zhiyi_candidates.size(), 0.0);
+        int ret = m_impl->zhiyi_score_candidates(
+            m_impl->zhiyi_handle, zhiyi_context.c_str(), keys.c_str(),
+            cand_ptrs.data(), syl_ptrs.data(),
+            static_cast<int>(cand_ptrs.size()), scores.data());
+        if (ret < 0)
+          scores.clear();
+
+        lock.lock();
+        if (m_impl->stopping)
+          return;
+        if (m_impl->zhiyi_request_seq != seq)
+          continue;
+
+        Impl::ZhiyiStored result;
+        result.identity = std::move(zhiyi_identity);
+        result.scores = std::move(scores);
+        result.seq = seq;
+        m_impl->zhiyi_results[key] = std::move(result);
+        lock.unlock();
+
+        if (m_impl->ready)
+          m_impl->ready(key, m_impl->ready_context);
+      } else {
+        std::vector<std::wstring> texts;
+        P2cCandidate* cands = nullptr;
+        int n = m_impl->convert(m_impl->handle, keys.c_str(), beam,
+                                m_impl->config.max_chars, &cands);
+        if (n > 0 && cands) {
+          texts.reserve(n);
+          for (int i = 0; i < n; ++i) {
+            if (cands[i].text)
+              texts.push_back(UTF8toUTF16(cands[i].text));
+          }
+          m_impl->free_candidates(cands, n);
+        }
+
+        // 算完才发现又敲了新键，结果直接丢，避免把过期的句子给出去
+        lock.lock();
+        if (m_impl->stopping)
+          return;
+        if (m_impl->request_seq != seq)
+          continue;
+
+        Impl::Stored result;
+        result.keys = keys;
+        result.texts = std::move(texts);
+        result.seq = seq;
+        m_impl->results[key] = std::move(result);
+        lock.unlock();
+
+        if (m_impl->ready)
+          m_impl->ready(key, m_impl->ready_context);
       }
-
-      // 算完才发现又敲了新键，结果直接丢，避免把过期的句子给出去
-      lock.lock();
-      if (m_impl->stopping)
-        return;
-      if (m_impl->request_seq != seq)
-        continue;
     }
-
-    Impl::Stored result;
-    result.keys = keys;
-    result.texts = std::move(texts);
-    result.seq = seq;
-    {
-      std::lock_guard<std::mutex> lock(m_impl->mutex);
-      if (m_impl->stopping || m_impl->request_seq != seq)
-        continue;
-      m_impl->results[key] = std::move(result);
-    }
-    if (m_impl->ready)
-      m_impl->ready(key, m_impl->ready_context);
   }
 }
 

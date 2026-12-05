@@ -63,9 +63,13 @@ void WeaselTSF::_ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
 }
 
 STDMETHODIMP WeaselTSF::OnSetFocus(BOOL fForeground) {
-  if (fForeground)
+  if (fForeground) {
+    _isForeground = true;
+    _conversionGuardUntil = ::GetTickCount64() + kConversionGuardMs;
     m_client.FocusIn();
-  else {
+  } else {
+    _isForeground = false;
+    _ResetSurroundingText(true);
     m_client.FocusOut();
     _AbortComposition();
   }

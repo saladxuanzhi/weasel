@@ -24,6 +24,7 @@ class ClientImpl {
   bool HighlightCandidateOnCurrentPage(size_t index);
   bool ChangePage(bool backward);
   bool FetchContext();
+  void UpdateSurroundingText(std::wstring const& text);
   void UpdateInputPosition(RECT const& rc);
   void FocusIn();
   void FocusOut();

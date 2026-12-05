@@ -72,6 +72,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   virtual void UpdateColorTheme(BOOL darkMode);
   virtual void SetUIRefreshCallback(std::function<void()> callback);
   virtual void FetchContext(WeaselSessionId ipc_id, EatLine eat);
+  virtual void UpdateSurroundingText(LPWSTR buffer, WeaselSessionId ipc_id);
 
   void OnUpdateUI(std::function<void()> const& cb);
   // 异步模型结果就绪后，由服务端消息线程调用，重画当前会话的候选窗口。
@@ -102,7 +103,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   // --- 含章·通变整句模型（P2C）---
   // 每个会话的注入状态：记录生成项的位置与视觉选择。
   struct P2cSession {
-    bool active = false;    // 结果已就绪、正在注入
+    bool active = false;    // 结果已就绪、正在注入或已重排
     bool suppressed = false;
     int visible_count = 0;
     int generated_index = 1;
@@ -112,8 +113,17 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
     std::string keys;       // 尚未选定部分的拼音
     std::wstring top_text;  // 模型给的首选，选中时直接上屏
     std::wstring commit_text;  // 待上屏，_Respond 会取走
+    std::string last_comp_key;  // 当前组合键，用于判断输入是否变化
+    std::string surrounding_before;
+    std::string last_committed;
+    std::vector<int> visual_to_librime;
+    std::string zhiyi_identity;
+    bool zhiyi_pending = false;
   };
 
+  bool _HasAnyNeuralModel() const;
+  std::string _EffectiveContext(WeaselSessionId ipc_id,
+                                const std::string& in_comp_prefix);
   void _LoadP2cSettings(RimeConfig* config);
   void _P2cSchedule(WeaselSessionId ipc_id);
   void _P2cClear(WeaselSessionId ipc_id);
@@ -176,6 +186,10 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   bool m_p2c_prefer_generated = false;
   bool m_p2c_show_source = false;
   bool m_p2c_learn_choices = true;
+  bool m_trigram_enabled = true;
+  double m_trigram_weight = 0.6;
+  bool m_zhiyi_enabled = true;
+  double m_zhiyi_weight = 1.0;
   unsigned long long m_p2c_commit_seq = 0;
   std::wstring m_p2c_marker = L"✦";
   std::string m_p2c_marker_position = "prefix";

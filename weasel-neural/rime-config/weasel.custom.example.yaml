@@ -10,3 +10,9 @@ patch:
   p2c/debounce_ms: 80
   p2c/beam: 4
   p2c/min_keys: 12
+  # 章句·词级三元重排（默认开启，找不到模型文件时自动关闭）
+  trigram/enabled: true
+  trigram/weight: 0.6
+  # 致一·上下文融合重排（默认开启，找不到模型目录时自动关闭）
+  zhiyi/enabled: true
+  zhiyi/weight: 1.0

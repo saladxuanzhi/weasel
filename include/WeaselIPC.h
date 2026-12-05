@@ -35,6 +35,7 @@ enum WEASEL_IPC_COMMAND {
   // 不处理按键，只把当前的 context 重新取一遍。异步的模型结果就绪后，
   // TSF 用它来刷新候选窗口。
   WEASEL_IPC_FETCH_CONTEXT,
+  WEASEL_IPC_UPDATE_SURROUNDING_TEXT,
   WEASEL_IPC_LAST_COMMAND
 };
 
@@ -92,6 +93,8 @@ struct RequestHandler {
   virtual void SetUIRefreshCallback(std::function<void()> callback) {}
   // 把当前 context 重新发一遍（不处理按键），用于异步结果就绪后刷新候选窗口。
   virtual void FetchContext(DWORD session_id, EatLine eat) {}
+  // 更新光标前的上下文文本，供上下文重排使用。
+  virtual void UpdateSurroundingText(LPWSTR buffer, DWORD session_id) {}
 };
 
 // 處理server端回應之物件
@@ -153,6 +156,8 @@ class Client {
   void TrayCommand(UINT menuId);
   // 不处理按键，只让 server 把当前 context 重新发一遍
   bool FetchContext();
+  // 更新光标前的上下文文本
+  void UpdateSurroundingText(std::wstring const& text);
   // 读取server返回的数据
   bool GetResponseData(ResponseHandler handler);
 

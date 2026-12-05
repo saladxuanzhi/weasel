@@ -98,6 +98,9 @@ STDMETHODIMP WeaselTSF::Activate(ITfThreadMgr* pThreadMgr,
 }
 
 STDMETHODIMP WeaselTSF::Deactivate() {
+  _isForeground = false;
+  _conversionGuardUntil = 0;
+  _ResetSurroundingText(false);
   m_client.EndSession();
 
   _InitTextEditSink(com_ptr<ITfDocumentMgr>());
@@ -129,6 +132,7 @@ STDMETHODIMP WeaselTSF::ActivateEx(ITfThreadMgr* pThreadMgr,
   LoadWeaselLogLevelFromRegistry();
   com_ptr<ITfDocumentMgr> pDocMgrFocus;
   _activateFlags = dwFlags;
+  _conversionGuardUntil = ::GetTickCount64() + kConversionGuardMs;
 
   _pThreadMgr = pThreadMgr;
   _tfClientId = tfClientId;
@@ -174,6 +178,8 @@ ExitError:
 }
 
 STDMETHODIMP WeaselTSF::OnSetThreadFocus() {
+  _isForeground = true;
+  _conversionGuardUntil = ::GetTickCount64() + kConversionGuardMs;
   std::wstring _ToggleImeOnOpenClose{};
   RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
                     L"ToggleImeOnOpenClose", _ToggleImeOnOpenClose);
@@ -188,6 +194,8 @@ STDMETHODIMP WeaselTSF::OnSetThreadFocus() {
   return S_OK;
 }
 STDMETHODIMP WeaselTSF::OnKillThreadFocus() {
+  _isForeground = false;
+  _ResetSurroundingText(true);
   _StopP2cPoll();
   _AbortComposition();
   return S_OK;

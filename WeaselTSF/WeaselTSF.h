@@ -127,6 +127,12 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   void _FlushPendingUI();
   void _FinalizeComposition();
   void _AbortComposition(bool clear = true);
+  bool _ReadSurroundingText(TfEditCookie ec,
+                            ITfContext* pContext,
+                            std::wstring* out_before,
+                            bool* out_private);
+  void _SendSurroundingText(const std::wstring& text);
+  void _ResetSurroundingText(bool notifyServer);
 
   /* Language bar */
   HWND _GetFocusedContextWindow();
@@ -251,4 +257,11 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   std::shared_ptr<weasel::Context> _pendingUIContext;
   weasel::Status _pendingUIStatus;
   bool _hasPendingUI = false;
+
+  static constexpr ULONGLONG kConversionGuardMs = 1200;
+  bool _isForeground = false;
+  ULONGLONG _conversionGuardUntil = 0;
+
+  std::wstring _lastSurroundingText;
+  bool _hasLastSurroundingText = false;
 };

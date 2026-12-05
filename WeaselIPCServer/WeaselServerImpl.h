@@ -76,6 +76,9 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
                                           DWORD lParam);
   DWORD OnChangePage(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
   DWORD OnFetchContext(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
+  DWORD OnUpdateSurroundingText(WEASEL_IPC_COMMAND uMsg,
+                                DWORD wParam,
+                                DWORD lParam);
 
  public:
   ServerImpl();

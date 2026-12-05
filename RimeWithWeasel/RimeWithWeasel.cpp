@@ -7,12 +7,52 @@
 #include <WeaselStyleColor.h>
 #include <WeaselUtility.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <map>
 #include <array>
 #include <vector>
 #include <regex>
 #include <rime_api.h>
+
+namespace {
+
+std::string TailUtf8Codepoints(const std::string& s, size_t max_cp) {
+  if (s.empty() || max_cp == 0)
+    return std::string();
+  size_t cp = 0;
+  size_t pos = s.size();
+  while (pos > 0) {
+    --pos;
+    if ((static_cast<unsigned char>(s[pos]) & 0xC0) != 0x80) {
+      ++cp;
+      if (cp == max_cp)
+        return s.substr(pos);
+    }
+  }
+  return s;
+}
+
+size_t CountUtf8Codepoints(const std::string& s) {
+  size_t cp = 0;
+  for (unsigned char ch : s) {
+    if ((ch & 0xC0) != 0x80)
+      ++cp;
+  }
+  return cp;
+}
+
+void RenumberNumericLabels(std::vector<weasel::Text>& labels) {
+  for (size_t i = 0; i < labels.size(); ++i) {
+    const std::wstring& current = labels[i].str;
+    if (!current.empty() &&
+        current.find_first_not_of(L"0123456789") == std::wstring::npos) {
+      labels[i].str = std::to_wstring((i + 1) % 10);
+    }
+  }
+}
+
+}  // namespace
 
 #define TRANSPARENT_COLOR 0x00000000
 
@@ -357,8 +397,14 @@ bool RimeWithWeaselHandler::HighlightCandidateOnCurrentPage(
     auto it = m_p2c_sessions.find(ipc_id);
     if (it != m_p2c_sessions.end() && it->second.active) {
       it->second.highlight = static_cast<int>(index);
-      int mapped = weasel::P2cLibrimeIndex(
-          static_cast<int>(index), it->second.generated_index);
+      int mapped = -1;
+      if (!it->second.visual_to_librime.empty()) {
+        if (index < it->second.visual_to_librime.size())
+          mapped = it->second.visual_to_librime[index];
+      } else {
+        mapped = weasel::P2cLibrimeIndex(
+            static_cast<int>(index), it->second.generated_index);
+      }
       index = mapped >= 0 ? static_cast<size_t>(mapped) : 0;
     }
   }
@@ -393,6 +439,14 @@ void RimeWithWeaselHandler::FocusIn(DWORD client_caps, WeaselSessionId ipc_id) {
 void RimeWithWeaselHandler::FocusOut(DWORD param, WeaselSessionId ipc_id) {
   DLOG(INFO) << "Focus out: ipc_id = " << ipc_id;
   _P2cClear(ipc_id);
+  {
+    std::lock_guard<std::mutex> lock(m_p2c_mutex);
+    auto it = m_p2c_sessions.find(ipc_id);
+    if (it != m_p2c_sessions.end()) {
+      it->second.surrounding_before.clear();
+      it->second.last_committed.clear();
+    }
+  }
   if (m_ui)
     m_ui->Hide();
   m_active_session = 0;
@@ -803,6 +857,12 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id,
     body.append(L"commit=").append(escape_string(p2c_commit)).append(L"\n");
   } else if (include_commit && rime_api->get_commit(session_id, &commit)) {
     actions.push_back("commit");
+    if (commit.text && *commit.text) {
+      std::lock_guard<std::mutex> lock(m_p2c_mutex);
+      auto& session = m_p2c_sessions[ipc_id];
+      session.last_committed =
+          TailUtf8Codepoints(session.last_committed + commit.text, 64);
+    }
     std::wstring commit_text_w = escape_string(u8tow(commit.text));
     body.append(L"commit=").append(commit_text_w).append(L"\n");
     rime_api->free_commit(&commit);
@@ -1578,6 +1638,10 @@ void RimeWithWeaselHandler::_UpdateInlinePreeditStatus(WeaselSessionId ipc_id) {
 
 void RimeWithWeaselHandler::_LoadP2cSettings(RimeConfig* config) {
   m_p2c_enabled = false;
+  m_trigram_enabled = true;
+  m_trigram_weight = 0.6;
+  m_zhiyi_enabled = true;
+  m_zhiyi_weight = 1.0;
   weasel::P2cEngine::Config cfg;
 
   Bool prefer_generated = False;
@@ -1610,11 +1674,32 @@ void RimeWithWeaselHandler::_LoadP2cSettings(RimeConfig* config) {
     }
   }
 
-  Bool enabled = True;
-  if (config && rime_api->config_get_bool(config, "p2c/enabled", &enabled)) {
+  Bool p2c_enabled = True;
+  if (config)
+    rime_api->config_get_bool(config, "p2c/enabled", &p2c_enabled);
+
+  Bool trigram_enabled = True;
+  if (config)
+    rime_api->config_get_bool(config, "trigram/enabled", &trigram_enabled);
+  m_trigram_enabled = !!trigram_enabled;
+
+  Bool zhiyi_enabled = True;
+  if (config)
+    rime_api->config_get_bool(config, "zhiyi/enabled", &zhiyi_enabled);
+  m_zhiyi_enabled = !!zhiyi_enabled;
+
+  if (config && RIME_API_AVAILABLE(rime_api, config_get_double)) {
+    double weight = 0.0;
+    if (rime_api->config_get_double(config, "trigram/weight", &weight) &&
+        weight >= 0.0)
+      m_trigram_weight = weight;
+    if (rime_api->config_get_double(config, "zhiyi/weight", &weight) &&
+        weight >= 0.0)
+      m_zhiyi_weight = weight;
   }
-  if (!enabled) {
-    LOG(INFO) << "p2c: disabled by config";
+
+  if (!p2c_enabled && !m_trigram_enabled && !m_zhiyi_enabled) {
+    LOG(INFO) << "p2c/trigram/zhiyi: disabled by config";
     m_p2c.Stop();
     return;
   }
@@ -1631,30 +1716,85 @@ void RimeWithWeaselHandler::_LoadP2cSettings(RimeConfig* config) {
 
   cfg.dll_path = dir + L"\\weasel_p2c.dll";
 
-  std::wstring model;
-  if (config) {
-    std::vector<char> buf(4096, 0);
-    if (rime_api->config_get_string(config, "p2c/model", buf.data(),
-                                    (int)buf.size() - 1))
-      model = u8tow(buf.data());
-  }
-  if (model.empty()) {
-    // 安装目录和用户数据目录都认，先到先得
-    std::wstring beside_exe = dir + L"\\hanzhang-tongbian-small.qjm";
-    std::wstring in_user_data =
-        (WeaselUserDataPath() / L"hanzhang-tongbian-small.qjm").wstring();
-    for (const auto& candidate : {beside_exe, in_user_data}) {
-      if (::GetFileAttributesW(candidate.c_str()) != INVALID_FILE_ATTRIBUTES) {
-        model = candidate;
-        break;
+  auto is_file = [](const std::wstring& path) {
+    DWORD attr = ::GetFileAttributesW(path.c_str());
+    return attr != INVALID_FILE_ATTRIBUTES &&
+           !(attr & FILE_ATTRIBUTE_DIRECTORY);
+  };
+  auto is_dir = [](const std::wstring& path) {
+    DWORD attr = ::GetFileAttributesW(path.c_str());
+    return attr != INVALID_FILE_ATTRIBUTES &&
+           (attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
+  };
+  auto read_config_path = [&](const char* key) {
+    std::wstring out;
+    if (config) {
+      std::vector<char> buf(4096, 0);
+      if (rime_api->config_get_string(config, key, buf.data(),
+                                      static_cast<int>(buf.size()) - 1))
+        out = u8tow(buf.data());
+    }
+    return out;
+  };
+
+  if (p2c_enabled) {
+    std::wstring model = read_config_path("p2c/model");
+    if (model.empty()) {
+      // 安装目录和用户数据目录都认，先到先得
+      std::wstring beside_exe = dir + L"\\hanzhang-tongbian-small.qjm";
+      std::wstring in_user_data =
+          (WeaselUserDataPath() / L"hanzhang-tongbian-small.qjm").wstring();
+      for (const auto& candidate : {beside_exe, in_user_data}) {
+        if (is_file(candidate)) {
+          model = candidate;
+          break;
+        }
       }
     }
+    cfg.model_path = model;
   }
-  if (model.empty()) {
-    LOG(INFO) << "p2c: no model file found, running without it";
+
+  if (m_trigram_enabled) {
+    std::wstring tri_model = read_config_path("trigram/model");
+    if (tri_model.empty()) {
+      const std::wstring user_full =
+          (WeaselUserDataPath() / L"zhangju-full.qjm").wstring();
+      const std::wstring user_lite =
+          (WeaselUserDataPath() / L"zhangju-lite.qjm").wstring();
+      for (const auto& candidate :
+           {dir + L"\\zhangju-full.qjm", user_full,
+            dir + L"\\zhangju-lite.qjm", user_lite}) {
+        if (is_file(candidate)) {
+          tri_model = candidate;
+          break;
+        }
+      }
+    }
+    cfg.trigram_model_path = tri_model;
+  }
+
+  if (m_zhiyi_enabled) {
+    std::wstring zhiyi_dir = read_config_path("zhiyi/model");
+    if (zhiyi_dir.empty()) {
+      const std::wstring beside_exe = dir + L"\\zhiyi";
+      const std::wstring in_user_data =
+          (WeaselUserDataPath() / L"zhiyi").wstring();
+      for (const auto& candidate : {beside_exe, in_user_data}) {
+        if (is_dir(candidate)) {
+          zhiyi_dir = candidate;
+          break;
+        }
+      }
+    }
+    cfg.zhiyi_model_dir = zhiyi_dir;
+  }
+
+  if (cfg.model_path.empty() && cfg.trigram_model_path.empty() &&
+      cfg.zhiyi_model_dir.empty()) {
+    LOG(INFO) << "p2c: no neural model files found, running without them";
+    m_p2c.Stop();
     return;
   }
-  cfg.model_path = model;
 
   if (config) {
     int value = 0;
@@ -1668,11 +1808,42 @@ void RimeWithWeaselHandler::_LoadP2cSettings(RimeConfig* config) {
 
   m_p2c.SetReadyCallback(&RimeWithWeaselHandler::OnP2cReady, this);
   if (m_p2c.Start(cfg)) {
-    m_p2c_enabled = true;
-    LOG(INFO) << "p2c: model loaded from " << wtou8(model);
+    m_p2c_enabled = m_p2c.available();
+    if (m_p2c_enabled)
+      LOG(INFO) << "p2c: model loaded from " << wtou8(cfg.model_path);
+    if (m_p2c.trigram_available())
+      LOG(INFO) << "trigram: model loaded from "
+                << wtou8(cfg.trigram_model_path);
+    if (m_p2c.zhiyi_available())
+      LOG(INFO) << "zhiyi: model loaded from " << wtou8(cfg.zhiyi_model_dir);
   } else {
     LOG(WARNING) << "p2c: unavailable, " << wtou8(m_p2c.error());
   }
+}
+
+bool RimeWithWeaselHandler::_HasAnyNeuralModel() const {
+  return m_p2c_enabled || (m_trigram_enabled && m_p2c.trigram_available()) ||
+         (m_zhiyi_enabled && m_p2c.zhiyi_available());
+}
+
+std::string RimeWithWeaselHandler::_EffectiveContext(
+    WeaselSessionId ipc_id,
+    const std::string& in_comp_prefix) {
+  std::string base;
+  {
+    std::lock_guard<std::mutex> lock(m_p2c_mutex);
+    auto it = m_p2c_sessions.find(ipc_id);
+    if (it != m_p2c_sessions.end()) {
+      base = !it->second.surrounding_before.empty()
+                 ? it->second.surrounding_before
+                 : it->second.last_committed;
+    }
+  }
+  if (base.empty())
+    return TailUtf8Codepoints(in_comp_prefix, 64);
+  if (in_comp_prefix.empty())
+    return base;
+  return TailUtf8Codepoints(base + in_comp_prefix, 64);
 }
 
 void RimeWithWeaselHandler::SetUIRefreshCallback(
@@ -1699,6 +1870,27 @@ void RimeWithWeaselHandler::FetchContext(WeaselSessionId ipc_id, EatLine eat) {
   if (m_disabled || ipc_id == 0)
     return;
   _Respond(ipc_id, eat, /*include_commit=*/false);
+}
+
+void RimeWithWeaselHandler::UpdateSurroundingText(LPWSTR buffer,
+                                                  WeaselSessionId ipc_id) {
+  if (m_disabled || !buffer || ipc_id == 0)
+    return;
+  wbufferstream bs(buffer, WEASEL_IPC_BUFFER_LENGTH);
+  std::wstring line;
+  const std::wstring kKey = L"surrounding=";
+  while (std::getline(bs, line)) {
+    if (!line.empty() && line.back() == L'\r')
+      line.pop_back();
+    if (line == L".")
+      break;
+    if (starts_with(line, kKey)) {
+      std::string utf8 = wtou8(line.substr(kKey.length()));
+      std::string trimmed = TailUtf8Codepoints(utf8, 64);
+      std::lock_guard<std::mutex> lock(m_p2c_mutex);
+      m_p2c_sessions[ipc_id].surrounding_before = std::move(trimmed);
+    }
+  }
 }
 
 bool RimeWithWeaselHandler::_P2cCurrentKeys(WeaselSessionId ipc_id,
@@ -1735,7 +1927,7 @@ bool RimeWithWeaselHandler::_P2cCurrentKeys(WeaselSessionId ipc_id,
 }
 
 void RimeWithWeaselHandler::_P2cSchedule(WeaselSessionId ipc_id) {
-  if (!m_p2c_enabled)
+  if (!_HasAnyNeuralModel())
     return;
 
   RimeSessionId session_id = to_session_id(ipc_id);
@@ -1746,10 +1938,57 @@ void RimeWithWeaselHandler::_P2cSchedule(WeaselSessionId ipc_id) {
     rime_api->free_status(&status);
   }
 
+  if (!composing) {
+    _P2cClear(ipc_id);
+    return;
+  }
+
+  std::string comp_key;
+  const char* input = rime_api->get_input(session_id);
+  if (input)
+    comp_key.assign(input);
+  comp_key.push_back('\n');
+  RIME_STRUCT(RimeContext, ctx);
+  if (rime_api->get_context(session_id, &ctx)) {
+    if (ctx.composition.preedit)
+      comp_key.append(ctx.composition.preedit);
+    comp_key.push_back('\n');
+    comp_key.append(std::to_string(ctx.composition.sel_start));
+    comp_key.push_back('\n');
+    comp_key.append(std::to_string(rime_api->get_caret_pos(session_id)));
+    rime_api->free_context(&ctx);
+  }
+
+  bool comp_changed = false;
+  {
+    std::lock_guard<std::mutex> lock(m_p2c_mutex);
+    auto& session = m_p2c_sessions[ipc_id];
+    if (session.last_comp_key != comp_key) {
+      session.last_comp_key = std::move(comp_key);
+      session.suppressed = false;
+      session.active = false;
+      session.highlight = 0;
+      session.visual_to_librime.clear();
+      session.zhiyi_pending = false;
+      comp_changed = true;
+    }
+  }
+
   std::string keys, identity;
   std::wstring prefix;
-  if (!composing || !_P2cCurrentKeys(ipc_id, &keys, &prefix, &identity)) {
-    _P2cClear(ipc_id);
+  if (!m_p2c_enabled || !_P2cCurrentKeys(ipc_id, &keys, &prefix, &identity)) {
+    bool had_p2c = false;
+    {
+      std::lock_guard<std::mutex> lock(m_p2c_mutex);
+      auto& session = m_p2c_sessions[ipc_id];
+      had_p2c = !session.keys.empty() || !session.identity.empty();
+      session.keys.clear();
+      session.identity.clear();
+      session.prefix.clear();
+      session.top_text.clear();
+    }
+    if (had_p2c || comp_changed)
+      m_p2c.Clear(ipc_id);
     return;
   }
 
@@ -1764,6 +2003,7 @@ void RimeWithWeaselHandler::_P2cSchedule(WeaselSessionId ipc_id) {
     session.active = false;
     session.suppressed = false;
     session.top_text.clear();
+    session.visual_to_librime.clear();
   }
   m_p2c.Clear(ipc_id);
   m_p2c.Request(ipc_id, keys);
@@ -1775,10 +2015,15 @@ void RimeWithWeaselHandler::_P2cClear(WeaselSessionId ipc_id) {
     auto it = m_p2c_sessions.find(ipc_id);
     if (it != m_p2c_sessions.end()) {
       it->second.active = false;
+      it->second.suppressed = false;
       it->second.keys.clear();
       it->second.identity.clear();
       it->second.prefix.clear();
       it->second.top_text.clear();
+      it->second.last_comp_key.clear();
+      it->second.visual_to_librime.clear();
+      it->second.zhiyi_identity.clear();
+      it->second.zhiyi_pending = false;
       it->second.highlight = 0;
     }
   }
@@ -1786,17 +2031,31 @@ void RimeWithWeaselHandler::_P2cClear(WeaselSessionId ipc_id) {
 }
 
 void RimeWithWeaselHandler::_P2cInvalidate(WeaselSessionId ipc_id) {
-  // 只把"正在注入"这个状态撤掉，keys 留着：输入没变时不必重算。
+  // 只把"正在注入/重排"这个状态撤掉，keys 留着：输入没变时不必重算。
   std::lock_guard<std::mutex> lock(m_p2c_mutex);
   auto it = m_p2c_sessions.find(ipc_id);
   if (it != m_p2c_sessions.end()) {
     it->second.active = false;
     it->second.suppressed = true;
     it->second.highlight = 0;
+    it->second.visual_to_librime.clear();
+    it->second.zhiyi_pending = false;
   }
 }
 
 bool RimeWithWeaselHandler::_P2cWaiting(WeaselSessionId ipc_id) {
+  if (!_HasAnyNeuralModel())
+    return false;
+  {
+    std::lock_guard<std::mutex> lock(m_p2c_mutex);
+    auto it = m_p2c_sessions.find(ipc_id);
+    if (it != m_p2c_sessions.end() && it->second.zhiyi_pending &&
+        !it->second.suppressed) {
+      if (!m_p2c.ZhiyiResult(ipc_id, it->second.zhiyi_identity, nullptr))
+        return true;
+      it->second.zhiyi_pending = false;
+    }
+  }
   if (!m_p2c_enabled)
     return false;
   std::string keys;
@@ -1823,9 +2082,7 @@ std::wstring RimeWithWeaselHandler::_P2cTakeCommit(WeaselSessionId ipc_id) {
 
 void RimeWithWeaselHandler::_P2cInject(WeaselSessionId ipc_id,
                                        CandidateInfo& cinfo) {
-  if (!m_p2c_enabled || cinfo.candies.empty())
-    return;
-  if (ipc_id == 0)
+  if (!_HasAnyNeuralModel() || cinfo.candies.empty() || ipc_id == 0)
     return;
   if (m_p2c_show_source) {
     for (auto& comment : cinfo.comments)
@@ -1836,20 +2093,228 @@ void RimeWithWeaselHandler::_P2cInject(WeaselSessionId ipc_id,
                              preferred, sizeof(preferred)) &&
       cinfo.candies.front().str == u8tow(preferred))
     return;
-  // 只在第一页、且用户还没动过高亮时插：动过了就别打扰
-  if (cinfo.currentPage != 0)
+  // 只在第一页、且用户还没动过高亮时重排/插项：动过了就别打扰
+  if (cinfo.currentPage != 0) {
+    std::lock_guard<std::mutex> lock(m_p2c_mutex);
+    auto it = m_p2c_sessions.find(ipc_id);
+    if (it != m_p2c_sessions.end())
+      it->second.visual_to_librime.clear();
     return;
+  }
 
   std::string keys, identity;
   {
     std::lock_guard<std::mutex> lock(m_p2c_mutex);
     auto it = m_p2c_sessions.find(ipc_id);
-    if (it == m_p2c_sessions.end() || it->second.keys.empty() ||
-        it->second.suppressed || (!it->second.active && cinfo.highlighted != 0))
+    if (it != m_p2c_sessions.end()) {
+      if (it->second.suppressed || (!it->second.active && cinfo.highlighted != 0))
+        return;
+      keys = it->second.keys;
+      identity = it->second.identity;
+    } else if (cinfo.highlighted != 0) {
       return;
-    keys = it->second.keys;
-    identity = it->second.identity;
+    }
   }
+
+  const size_t n_cands = cinfo.candies.size();
+  std::vector<int> visual_to_librime;
+
+  const bool want_trigram = m_trigram_enabled && m_p2c.trigram_available();
+  const bool want_zhiyi = m_zhiyi_enabled && m_p2c.zhiyi_available();
+  if ((want_trigram || want_zhiyi) && n_cands >= 2) {
+    std::string in_comp_prefix;
+    std::string rerank_keys;
+    std::vector<std::string> syllable_tokens;
+    RimeSessionId session_id = to_session_id(ipc_id);
+    if (session_id) {
+      RIME_STRUCT(RimeContext, ctx);
+      if (rime_api->get_context(session_id, &ctx)) {
+        if (ctx.composition.preedit) {
+          std::string preedit(ctx.composition.preedit);
+          size_t sel_start =
+              ctx.composition.sel_start >= 0
+                  ? static_cast<size_t>(ctx.composition.sel_start)
+                  : 0;
+          if (sel_start > preedit.size())
+            sel_start = preedit.size();
+          in_comp_prefix = preedit.substr(0, sel_start);
+          std::string remaining = preedit.substr(sel_start);
+          const std::string soft_cursor = "\xe2\x80\xb8";
+          if (remaining.size() >= soft_cursor.size() &&
+              remaining.compare(remaining.size() - soft_cursor.size(),
+                                soft_cursor.size(), soft_cursor) == 0) {
+            remaining.resize(remaining.size() - soft_cursor.size());
+          }
+          std::string current_syl;
+          for (char ch : remaining) {
+            char lower =
+                (ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch + ('a' - 'A')) : ch;
+            if (lower >= 'a' && lower <= 'z') {
+              rerank_keys.push_back(lower);
+              current_syl.push_back(lower);
+            } else if (ch == ' ' || ch == '\'') {
+              if (!current_syl.empty()) {
+                syllable_tokens.push_back(std::move(current_syl));
+                current_syl.clear();
+              }
+            }
+          }
+          if (!current_syl.empty())
+            syllable_tokens.push_back(std::move(current_syl));
+        }
+        rime_api->free_context(&ctx);
+      }
+    }
+
+    const std::string effective_context =
+        _EffectiveContext(ipc_id, in_comp_prefix);
+    const size_t top_k = std::min<size_t>(9, n_cands);
+    static constexpr double CHINESE_RANK_LOG_PROB[9] = {
+        -0.071, -3.443, -4.197, -4.944, -5.683, -6.077, -6.554, -6.611, -6.736};
+
+    std::vector<std::string> cand_utf8;
+    cand_utf8.reserve(top_k);
+    for (size_t i = 0; i < top_k; ++i)
+      cand_utf8.push_back(wtou8(unescape_string(cinfo.candies[i].str)));
+
+    std::vector<double> combined(top_k, 0.0);
+    bool have_scores = false;
+
+    if (want_zhiyi && !rerank_keys.empty()) {
+      std::string zhiyi_id = effective_context + "\n" + rerank_keys;
+      for (const auto& c : cand_utf8) {
+        zhiyi_id.push_back('\t');
+        zhiyi_id.append(c);
+      }
+
+      std::vector<double> zhiyi_scores;
+      if (m_p2c.ZhiyiResult(ipc_id, zhiyi_id, &zhiyi_scores)) {
+        {
+          std::lock_guard<std::mutex> lock(m_p2c_mutex);
+          m_p2c_sessions[ipc_id].zhiyi_pending = false;
+        }
+        if (zhiyi_scores.size() == top_k) {
+          std::vector<double> tri_scores;
+          const bool has_tri =
+              want_trigram && !effective_context.empty() &&
+              m_p2c.ScoreTrigram(effective_context, cand_utf8, &tri_scores) &&
+              tri_scores.size() == top_k;
+          for (size_t i = 0; i < top_k; ++i) {
+            combined[i] = m_zhiyi_weight * zhiyi_scores[i] +
+                          (has_tri ? m_trigram_weight * tri_scores[i] : 0.0) +
+                          CHINESE_RANK_LOG_PROB[i];
+          }
+          have_scores = true;
+        } else if (want_trigram && !effective_context.empty()) {
+          std::vector<double> tri_scores;
+          if (m_p2c.ScoreTrigram(effective_context, cand_utf8, &tri_scores) &&
+              tri_scores.size() == top_k) {
+            for (size_t i = 0; i < top_k; ++i) {
+              combined[i] =
+                  m_trigram_weight * tri_scores[i] + CHINESE_RANK_LOG_PROB[i];
+            }
+            have_scores = true;
+          }
+        }
+      } else {
+        std::vector<std::string> syllables_utf8;
+        syllables_utf8.reserve(top_k);
+        auto join_syls = [&](size_t count) {
+          std::string out;
+          for (size_t j = 0; j < count; ++j) {
+            if (j > 0)
+              out.push_back(',');
+            out.append(syllable_tokens[j]);
+          }
+          return out;
+        };
+        for (size_t i = 0; i < top_k; ++i) {
+          size_t cp = CountUtf8Codepoints(cand_utf8[i]);
+          if (cp > 0 && cp <= syllable_tokens.size())
+            syllables_utf8.push_back(join_syls(cp));
+          else if (!syllable_tokens.empty())
+            syllables_utf8.push_back(join_syls(syllable_tokens.size()));
+          else
+            syllables_utf8.emplace_back();
+        }
+
+        bool should_request = false;
+        {
+          std::lock_guard<std::mutex> lock(m_p2c_mutex);
+          auto& session = m_p2c_sessions[ipc_id];
+          if (session.zhiyi_identity != zhiyi_id || !session.zhiyi_pending) {
+            session.zhiyi_identity = zhiyi_id;
+            session.zhiyi_pending = true;
+            should_request = true;
+          }
+        }
+        if (should_request) {
+          m_p2c.RequestZhiyi(ipc_id, zhiyi_id, effective_context, rerank_keys,
+                             cand_utf8, syllables_utf8);
+        }
+      }
+    } else if (want_trigram && !effective_context.empty()) {
+      std::vector<double> tri_scores;
+      if (m_p2c.ScoreTrigram(effective_context, cand_utf8, &tri_scores) &&
+          tri_scores.size() == top_k) {
+        for (size_t i = 0; i < top_k; ++i) {
+          combined[i] =
+              m_trigram_weight * tri_scores[i] + CHINESE_RANK_LOG_PROB[i];
+        }
+        have_scores = true;
+      }
+    }
+
+    if (have_scores) {
+      std::vector<size_t> order(n_cands);
+      for (size_t i = 0; i < n_cands; ++i)
+        order[i] = i;
+      std::stable_sort(order.begin(), order.begin() + top_k,
+                       [&](size_t a, size_t b) {
+                         return combined[a] > combined[b];
+                       });
+      bool changed = false;
+      for (size_t i = 0; i < top_k; ++i) {
+        if (order[i] != i) {
+          changed = true;
+          break;
+        }
+      }
+      if (changed) {
+        std::vector<Text> new_candies(n_cands);
+        std::vector<Text> new_comments(n_cands);
+        std::vector<Text> new_labels(n_cands);
+        visual_to_librime.resize(n_cands);
+        for (size_t i = 0; i < n_cands; ++i) {
+          size_t src = order[i];
+          new_candies[i] = std::move(cinfo.candies[src]);
+          if (src < cinfo.comments.size())
+            new_comments[i] = std::move(cinfo.comments[src]);
+          if (src < cinfo.labels.size())
+            new_labels[i] = std::move(cinfo.labels[src]);
+          visual_to_librime[i] = static_cast<int>(src);
+        }
+        cinfo.candies = std::move(new_candies);
+        cinfo.comments = std::move(new_comments);
+        cinfo.labels = std::move(new_labels);
+        RenumberNumericLabels(cinfo.labels);
+
+        std::lock_guard<std::mutex> lock(m_p2c_mutex);
+        auto& session = m_p2c_sessions[ipc_id];
+        if (!session.active)
+          session.highlight = 0;
+        session.active = true;
+        session.visible_count = static_cast<int>(cinfo.candies.size());
+        session.visual_to_librime = visual_to_librime;
+        if (session.highlight >= session.visible_count)
+          session.highlight = 0;
+        cinfo.highlighted = session.highlight;
+      }
+    }
+  }
+
+  if (!m_p2c_enabled || keys.empty())
+    return;
 
   std::string current_keys, current_identity;
   if (!_P2cCurrentKeys(ipc_id, &current_keys, nullptr, &current_identity) ||
@@ -1903,14 +2368,14 @@ void RimeWithWeaselHandler::_P2cInject(WeaselSessionId ipc_id,
   cinfo.comments.insert(cinfo.comments.begin() + generated_index, comment);
   cinfo.labels.insert(cinfo.labels.begin() + generated_index, label);
   // 插入后重排编号，免得出现两个“1”；自定义的选字键（不是纯数字）不动
-  for (size_t i = 0; i < cinfo.labels.size(); ++i) {
-    const std::wstring& current = cinfo.labels[i].str;
-    if (!current.empty() &&
-        current.find_first_not_of(L"0123456789") == std::wstring::npos) {
-      cinfo.labels[i].str = std::to_wstring((i + 1) % 10);
-    }
-  }
+  RenumberNumericLabels(cinfo.labels);
   // 显示与选择使用同一视觉索引。
+  if (visual_to_librime.empty()) {
+    visual_to_librime.resize(n_cands);
+    for (size_t i = 0; i < n_cands; ++i)
+      visual_to_librime[i] = static_cast<int>(i);
+  }
+  visual_to_librime.insert(visual_to_librime.begin() + generated_index, -1);
 
   {
     std::lock_guard<std::mutex> lock(m_p2c_mutex);
@@ -1920,6 +2385,9 @@ void RimeWithWeaselHandler::_P2cInject(WeaselSessionId ipc_id,
     session.active = true;
     session.generated_index = generated_index;
     session.visible_count = static_cast<int>(cinfo.candies.size());
+    session.visual_to_librime = std::move(visual_to_librime);
+    if (session.highlight >= session.visible_count)
+      session.highlight = 0;
     cinfo.highlighted = session.highlight;
     session.top_text = top;
   }
@@ -1928,7 +2396,7 @@ void RimeWithWeaselHandler::_P2cInject(WeaselSessionId ipc_id,
 
 bool RimeWithWeaselHandler::_P2cSelectionKey(const weasel::KeyEvent& keyEvent,
                                              WeaselSessionId ipc_id) {
-  if (!m_p2c_enabled)
+  if (!_HasAnyNeuralModel())
     return false;
   if (keyEvent.mask & ibus::Modifier::RELEASE_MASK)
     return false;
@@ -1978,7 +2446,7 @@ bool RimeWithWeaselHandler::_P2cSelectionKey(const weasel::KeyEvent& keyEvent,
 
 bool RimeWithWeaselHandler::_P2cSelectCandidate(size_t visual,
                                                WeaselSessionId ipc_id) {
-  if (!m_p2c_enabled)
+  if (!_HasAnyNeuralModel())
     return false;
   std::wstring top, prefix;
   std::string identity, keys;
@@ -1993,8 +2461,14 @@ bool RimeWithWeaselHandler::_P2cSelectCandidate(size_t visual,
     prefix = it->second.prefix;
     identity = it->second.identity;
     keys = it->second.keys;
-    librime_index = weasel::P2cLibrimeIndex(
-        static_cast<int>(visual), it->second.generated_index);
+    if (!it->second.visual_to_librime.empty()) {
+      if (visual >= it->second.visual_to_librime.size())
+        return false;
+      librime_index = it->second.visual_to_librime[visual];
+    } else {
+      librime_index = weasel::P2cLibrimeIndex(
+          static_cast<int>(visual), it->second.generated_index);
+    }
   }
   RimeSessionId session_id = to_session_id(ipc_id);
   if (!session_id)
@@ -2010,14 +2484,18 @@ bool RimeWithWeaselHandler::_P2cSelectCandidate(size_t visual,
       return false;
     }
     const std::wstring full_commit = prefix + top;
+    const std::string full_commit_u8 = wtou8(full_commit);
     {
       std::lock_guard<std::mutex> lock(m_p2c_mutex);
-      m_p2c_sessions[ipc_id].commit_text = full_commit;
+      auto& session = m_p2c_sessions[ipc_id];
+      session.commit_text = full_commit;
+      session.last_committed =
+          TailUtf8Codepoints(session.last_committed + full_commit_u8, 64);
     }
     if (m_p2c_learn_choices)
       m_p2c_memory.Record(keys, wtou8(top));
     rime_api->set_property(session_id, "p2c_last_commit",
-                           wtou8(full_commit).c_str());
+                           full_commit_u8.c_str());
     rime_api->set_property(session_id, "p2c_last_commit_seq",
                            std::to_string(++m_p2c_commit_seq).c_str());
     rime_api->clear_composition(session_id);

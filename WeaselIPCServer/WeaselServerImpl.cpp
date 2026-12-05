@@ -422,6 +422,7 @@ void ServerImpl::HandlePipeMessage(PipeMessage pipe_msg, _Resp resp) {
   PIPE_MSG_HANDLE(WEASEL_IPC_CHANGE_PAGE, OnChangePage);
   PIPE_MSG_HANDLE(WEASEL_IPC_TRAY_COMMAND, OnCommand);
   PIPE_MSG_HANDLE(WEASEL_IPC_FETCH_CONTEXT, OnFetchContext);
+  PIPE_MSG_HANDLE(WEASEL_IPC_UPDATE_SURROUNDING_TEXT, OnUpdateSurroundingText);
   END_MAP_PIPE_MSG_HANDLE(result);
 
   resp(result);
@@ -503,6 +504,17 @@ DWORD ServerImpl::OnFetchContext(WEASEL_IPC_COMMAND uMsg,
   };
   m_pRequestHandler->FetchContext(lParam, eat);
   return 1;
+}
+
+DWORD ServerImpl::OnUpdateSurroundingText(WEASEL_IPC_COMMAND uMsg,
+                                          DWORD wParam,
+                                          DWORD lParam) {
+  if (!m_pRequestHandler)
+    return 0;
+
+  m_pRequestHandler->UpdateSurroundingText(
+      reinterpret_cast<LPWSTR>(channel->ReceiveBuffer()), lParam);
+  return 0;
 }
 
 void Server::SetTrayRefreshCallback(std::function<void()> callback) {

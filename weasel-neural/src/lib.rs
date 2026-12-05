@@ -11,6 +11,8 @@ mod device;
 pub mod error;
 pub mod format;
 mod hanzhang;
+pub mod trigram;
+pub mod zhiyi;
 
 pub use error::NeuralError;
 pub use hanzhang::{Candidate, CharScorer, P2c};
@@ -71,6 +73,19 @@ impl HanZhangP2c {
     /// 字表里有没有这些字——没有字表外字的句子才算得准，调用方可以先筛。
     pub fn knows(&self, text: &str) -> bool {
         self.scorer.vocab().knows(text)
+    }
+
+    /// 对已有候选句计算 `log P(候选 | 完整拼音)`，只累加候选字符，不计 EOS。
+    /// 若任一候选含字表外字则返回 `Err`。
+    pub fn score_p2c(&self, keys: &str, texts: &[&str]) -> Result<Vec<f64>, NeuralError> {
+        for &text in texts {
+            if !self.knows(text) {
+                return Err(NeuralError::Corrupt(
+                    "candidate contains character outside vocabulary",
+                ));
+            }
+        }
+        self.scorer.score_p2c(keys, texts)
     }
 
     pub fn model_name(&self) -> String {
@@ -233,5 +248,658 @@ pub unsafe extern "C" fn p2c_knows(handle: *mut P2cHandle, text: *const c_char) 
     match CStr::from_ptr(text).to_str() {
         Ok(s) => c_int::from(model.knows(s)),
         Err(_) => 0,
+    }
+}
+
+/// 对一组已有候选句打 `log P(候选 | 完整拼音)`（P2C 教师强制打分），结果写入 `out_scores[0..count]`。
+/// 若任一候选含字表外字符或发生其他错误，返回 -1 并写入 [`p2c_last_error`]；成功返回 0。
+///
+/// # Safety
+/// - `handle` 必须是 [`p2c_load`] 返回的有效句柄
+/// - `keys` 必须是 `'\0'` 结尾的合法 UTF-8 C 字符串
+/// - `count > 0` 时，`texts` 必须指向至少 `count` 个非空 UTF-8 C 字符串，`out_scores` 必须可写至少 `count` 个 `c_double`
+#[no_mangle]
+pub unsafe extern "C" fn p2c_score(
+    handle: *mut P2cHandle,
+    keys: *const c_char,
+    texts: *const *const c_char,
+    count: c_int,
+    out_scores: *mut c_double,
+) -> c_int {
+    if handle.is_null()
+        || count < 0
+        || (count > 0 && (texts.is_null() || out_scores.is_null()))
+    {
+        set_error("p2c_score: 空指针或 count < 0");
+        return -1;
+    }
+    let Ok(keys_str) = parse_c_str(keys, "p2c_score(keys)") else {
+        return -1;
+    };
+    let n = count as usize;
+    if n == 0 {
+        return 0;
+    }
+    let Ok(text_refs) = parse_c_str_array(texts, n, "p2c_score(texts)") else {
+        return -1;
+    };
+    let model = &(*handle).0;
+    match model.score_p2c(keys_str, &text_refs) {
+        Ok(scores) => {
+            std::slice::from_raw_parts_mut(out_scores, n).copy_from_slice(&scores);
+            0
+        }
+        Err(e) => {
+            set_error(format!("p2c_score({keys_str}): {e}"));
+            -1
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2A：词级三元语言模型 C ABI
+// ---------------------------------------------------------------------------
+
+/// 三元模型句柄。不透明，C++ 侧只当指针用。
+pub struct TrigramHandle(trigram::TrigramModel);
+
+/// 加载三元语言模型（支持 `.qjm` 与原始 `ZYNGRAM1` `.ngram`）。失败返回 NULL 并记录 [`p2c_last_error`]。
+///
+/// # Safety
+/// `model_path` 必须是 `'\0'` 结尾的合法 UTF-8 C 字符串指针（或 NULL，返回 NULL）。
+#[no_mangle]
+pub unsafe extern "C" fn trigram_load(model_path: *const c_char) -> *mut TrigramHandle {
+    let Ok(path) = parse_c_str(model_path, "trigram_load") else {
+        return std::ptr::null_mut();
+    };
+    match trigram::TrigramModel::open(Path::new(path)) {
+        Ok(model) => Box::into_raw(Box::new(TrigramHandle(model))),
+        Err(e) => {
+            set_error(format!("trigram_load({path}): {e}"));
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// 释放 [`trigram_load`] 返回的句柄。传 NULL 安全。
+///
+/// # Safety
+/// `handle` 必须是 [`trigram_load`] 返回且尚未释放的句柄，或 NULL。
+#[no_mangle]
+pub unsafe extern "C" fn trigram_free(handle: *mut TrigramHandle) {
+    if !handle.is_null() {
+        drop(Box::from_raw(handle));
+    }
+}
+
+/// 使用三元语言模型给一组候选打分，写入 `out_scores[0..count]`（自然对数 `ln P(候选 | 上文)`）。
+/// `context_before` 可为 NULL 或空串（表示无上文）。成功返回 0，失败返回 -1。
+///
+/// # Safety
+/// - `handle` 必须是 [`trigram_load`] 返回的有效句柄
+/// - `context_before` 为非空时必须是合法 UTF-8 C 字符串
+/// - `count > 0` 时，`candidates` 必须指向至少 `count` 个合法 UTF-8 C 字符串，`out_scores` 可写至少 `count` 个 `c_double`
+#[no_mangle]
+pub unsafe extern "C" fn trigram_score_candidates(
+    handle: *mut TrigramHandle,
+    context_before: *const c_char,
+    candidates: *const *const c_char,
+    count: c_int,
+    out_scores: *mut c_double,
+) -> c_int {
+    if handle.is_null()
+        || count < 0
+        || (count > 0 && (candidates.is_null() || out_scores.is_null()))
+    {
+        set_error("trigram_score_candidates: 空指针或 count < 0");
+        return -1;
+    }
+    let Ok(context) = parse_optional_c_str(context_before, "trigram_score_candidates(context)")
+    else {
+        return -1;
+    };
+    let n = count as usize;
+    if n == 0 {
+        return 0;
+    }
+    let Ok(cand_refs) = parse_c_str_array(candidates, n, "trigram_score_candidates(candidates)")
+    else {
+        return -1;
+    };
+    let model = &(*handle).0;
+    let scores = model.score_candidates(context, &cand_refs);
+    std::slice::from_raw_parts_mut(out_scores, n).copy_from_slice(&scores);
+    0
+}
+
+/// 提取 `context_before` 末尾汉字切分出的最后一个词写入 `out_buf`（含 `'\0'`）。
+/// 返回写入的 UTF-8 字节数（不含 `'\0'`）：无末词时写入空串并返回 0；出错或缓冲区不足返回 -1。
+///
+/// # Safety
+/// - `handle` 必须是 [`trigram_load`] 返回的有效句柄
+/// - `context_before` 为非空时必须是合法 UTF-8 C 字符串
+/// - `out_buf` 必须指向可写至少 `out_cap` 字节的缓冲区（`out_cap > 0`）
+#[no_mangle]
+pub unsafe extern "C" fn trigram_last_word(
+    handle: *mut TrigramHandle,
+    context_before: *const c_char,
+    out_buf: *mut c_char,
+    out_cap: c_int,
+) -> c_int {
+    if handle.is_null() || out_buf.is_null() || out_cap <= 0 {
+        set_error("trigram_last_word: 空指针或 out_cap <= 0");
+        return -1;
+    }
+    let Ok(context) = parse_optional_c_str(context_before, "trigram_last_word(context)") else {
+        return -1;
+    };
+    let model = &(*handle).0;
+    match model.last_word(context) {
+        None => {
+            *out_buf = 0;
+            0
+        }
+        Some(word) => {
+            let bytes = word.as_bytes();
+            if bytes.len() + 1 > out_cap as usize {
+                *out_buf = 0;
+                set_error("trigram_last_word: 输出缓冲区不足");
+                return -1;
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf.cast::<u8>(), bytes.len());
+            *out_buf.add(bytes.len()) = 0;
+            bytes.len() as c_int
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2B：知意选词重排模型 C ABI
+// ---------------------------------------------------------------------------
+
+/// 知意选词模型句柄。不透明，C++ 侧只当指针用。
+pub struct ZhiyiHandle(zhiyi::ChoiceScorer);
+
+/// 加载知意选词模型目录（含 `tokenizer.json`、`unified_vocab.json`、`config.json`、`model.safetensors`）。
+/// 失败返回 NULL 并记录 [`p2c_last_error`]。
+///
+/// # Safety
+/// `model_dir` 必须是 `'\0'` 结尾的合法 UTF-8 C 字符串指针（或 NULL，返回 NULL）。
+#[no_mangle]
+pub unsafe extern "C" fn zhiyi_load(model_dir: *const c_char) -> *mut ZhiyiHandle {
+    let Ok(dir) = parse_c_str(model_dir, "zhiyi_load") else {
+        return std::ptr::null_mut();
+    };
+    match zhiyi::ChoiceScorer::load(Path::new(dir)) {
+        Ok(scorer) => Box::into_raw(Box::new(ZhiyiHandle(scorer))),
+        Err(e) => {
+            set_error(format!("zhiyi_load({dir}): {e}"));
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// 释放 [`zhiyi_load`] 返回的句柄。传 NULL 安全。
+///
+/// # Safety
+/// `handle` 必须是 [`zhiyi_load`] 返回且尚未释放的句柄，或 NULL。
+#[no_mangle]
+pub unsafe extern "C" fn zhiyi_free(handle: *mut ZhiyiHandle) {
+    if !handle.is_null() {
+        drop(Box::from_raw(handle));
+    }
+}
+
+/// 用知意选词模型给一组候选打分，写入 `out_scores[0..count]`（越大越合适）。
+/// `syllables_csv` 可为 NULL；非空时为长度 `count` 的指针数组，其中 `syllables_csv[i]` 可为 NULL 或空串
+/// （此时退回 `letter_units(keys)`），或逗号分隔音节（如 `"zhong,guo"`）。
+/// 成功返回 0，失败返回 -1 并记录 [`p2c_last_error`]。
+///
+/// # Safety
+/// - `handle` 必须是 [`zhiyi_load`] 返回的有效句柄
+/// - `keys` 必须是合法 UTF-8 C 字符串，`context_before` 为非空时必须是合法 UTF-8 C 字符串
+/// - `count > 0` 时，`candidates` 必须指向至少 `count` 个合法 UTF-8 C 字符串，`out_scores` 可写至少 `count` 个 `c_double`
+/// - `syllables_csv` 为非空且 `count > 0` 时，必须指向 `count` 个指针（每个可为 NULL 或合法 UTF-8 C 字符串）
+#[no_mangle]
+pub unsafe extern "C" fn zhiyi_score_candidates(
+    handle: *mut ZhiyiHandle,
+    context_before: *const c_char,
+    keys: *const c_char,
+    candidates: *const *const c_char,
+    syllables_csv: *const *const c_char,
+    count: c_int,
+    out_scores: *mut c_double,
+) -> c_int {
+    if handle.is_null()
+        || count < 0
+        || (count > 0 && (candidates.is_null() || out_scores.is_null()))
+    {
+        set_error("zhiyi_score_candidates: 空指针或 count < 0");
+        return -1;
+    }
+    let Ok(context) = parse_optional_c_str(context_before, "zhiyi_score_candidates(context)")
+    else {
+        return -1;
+    };
+    let Ok(keys_str) = parse_c_str(keys, "zhiyi_score_candidates(keys)") else {
+        return -1;
+    };
+    let n = count as usize;
+    if n == 0 {
+        return 0;
+    }
+    let Ok(cand_refs) = parse_c_str_array(candidates, n, "zhiyi_score_candidates(candidates)")
+    else {
+        return -1;
+    };
+
+    let scorer = &(*handle).0;
+    let letter_fallback = scorer.letter_units(keys_str);
+
+    // 解析每个候选的音节序列；同一组 typed 合并一次前向。
+    let mut per_item_typed: Vec<Vec<u32>> = Vec::with_capacity(n);
+    for i in 0..n {
+        let csv = if syllables_csv.is_null() {
+            ""
+        } else {
+            let ptr = *syllables_csv.add(i);
+            match parse_optional_c_str(ptr, "zhiyi_score_candidates(syllables_csv)") {
+                Ok(s) => s,
+                Err(()) => return -1,
+            }
+        };
+        if csv.is_empty() {
+            per_item_typed.push(letter_fallback.clone());
+        } else {
+            let syls: Vec<String> = csv
+                .split(',')
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect();
+            let aligned = if syls.is_empty() {
+                letter_fallback.clone()
+            } else {
+                scorer
+                    .align(keys_str, &syls)
+                    .unwrap_or_else(|| letter_fallback.clone())
+            };
+            per_item_typed.push(aligned);
+        }
+    }
+
+    let out_slice = std::slice::from_raw_parts_mut(out_scores, n);
+    // 常见情况：所有候选共用同一组 typed（例如全走 letter_units 或共享同一组 syllables_csv），一次前向完成。
+    if per_item_typed.windows(2).all(|w| w[0] == w[1]) {
+        match scorer.score(context, &per_item_typed[0], &cand_refs) {
+            Ok(scores) => {
+                for (dst, src) in out_slice.iter_mut().zip(scores) {
+                    *dst = f64::from(src);
+                }
+                return 0;
+            }
+            Err(e) => {
+                set_error(format!("zhiyi_score_candidates({keys_str}): {e}"));
+                return -1;
+            }
+        }
+    }
+
+    // 不同候选对齐结果不同：按 typed 分组打分再回填原位置。
+    let mut groups: Vec<(Vec<u32>, Vec<usize>)> = Vec::new();
+    for (idx, typed) in per_item_typed.into_iter().enumerate() {
+        if let Some((_, indices)) = groups.iter_mut().find(|(t, _)| *t == typed) {
+            indices.push(idx);
+        } else {
+            groups.push((typed, vec![idx]));
+        }
+    }
+    for (typed, indices) in groups {
+        let group_cands: Vec<&str> = indices.iter().map(|&i| cand_refs[i]).collect();
+        match scorer.score(context, &typed, &group_cands) {
+            Ok(scores) => {
+                for (idx, score) in indices.into_iter().zip(scores) {
+                    out_slice[idx] = f64::from(score);
+                }
+            }
+            Err(e) => {
+                set_error(format!("zhiyi_score_candidates({keys_str}): {e}"));
+                return -1;
+            }
+        }
+    }
+    0
+}
+
+unsafe fn parse_c_str<'a>(ptr: *const c_char, ctx: &str) -> Result<&'a str, ()> {
+    if ptr.is_null() {
+        set_error(format!("{ctx}: 空指针"));
+        return Err(());
+    }
+    CStr::from_ptr(ptr).to_str().map_err(|_| {
+        set_error(format!("{ctx}: 不是合法 UTF-8"));
+    })
+}
+
+unsafe fn parse_optional_c_str<'a>(ptr: *const c_char, ctx: &str) -> Result<&'a str, ()> {
+    if ptr.is_null() {
+        return Ok("");
+    }
+    CStr::from_ptr(ptr).to_str().map_err(|_| {
+        set_error(format!("{ctx}: 不是合法 UTF-8"));
+    })
+}
+
+unsafe fn parse_c_str_array<'a>(
+    ptrs: *const *const c_char,
+    count: usize,
+    ctx: &str,
+) -> Result<Vec<&'a str>, ()> {
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        out.push(parse_c_str(*ptrs.add(i), ctx)?);
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ptr;
+
+    #[test]
+    fn p2c_score_rejects_null_and_negative_count() {
+        let keys = CString::new("nihao").unwrap();
+        let cand = CString::new("你好").unwrap();
+        let cands = [cand.as_ptr()];
+        let mut score = 0.0_f64;
+
+        unsafe {
+            assert_eq!(
+                p2c_score(ptr::null_mut(), keys.as_ptr(), cands.as_ptr(), 1, &mut score),
+                -1
+            );
+            assert_eq!(
+                p2c_score(
+                    ptr::NonNull::<P2cHandle>::dangling().as_ptr(),
+                    ptr::null(),
+                    cands.as_ptr(),
+                    1,
+                    &mut score
+                ),
+                -1
+            );
+            assert_eq!(
+                p2c_score(
+                    ptr::NonNull::<P2cHandle>::dangling().as_ptr(),
+                    keys.as_ptr(),
+                    cands.as_ptr(),
+                    -1,
+                    &mut score
+                ),
+                -1
+            );
+            assert_eq!(
+                p2c_score(
+                    ptr::NonNull::<P2cHandle>::dangling().as_ptr(),
+                    keys.as_ptr(),
+                    ptr::null(),
+                    1,
+                    &mut score
+                ),
+                -1
+            );
+            assert_eq!(
+                p2c_score(
+                    ptr::NonNull::<P2cHandle>::dangling().as_ptr(),
+                    keys.as_ptr(),
+                    cands.as_ptr(),
+                    1,
+                    ptr::null_mut()
+                ),
+                -1
+            );
+        }
+    }
+
+    #[test]
+    fn p2c_score_scores_valid_and_rejects_oov() {
+        use candle_core::{Device, Tensor};
+        use std::collections::HashMap;
+
+        let dir = std::env::temp_dir().join(format!("weasel-lib-p2c-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let (vocab_size, n_embd, context) = (8usize, 32usize, 16usize);
+        std::fs::write(
+            dir.join("config.json"),
+            format!(
+                r#"{{"vocab_size":{vocab_size},"n_layer":1,"n_embd":{n_embd},"n_head":1,"context":{context}}}"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("vocab.json"),
+            r#"{"tokens":["<pad>","<unk>","<eos>","<sep>","n","i","你","好"]}"#,
+        )
+        .unwrap();
+
+        let mut tensors = HashMap::new();
+        let dev = Device::Cpu;
+        tensors.insert(
+            "tok_emb.weight".to_owned(),
+            Tensor::zeros((vocab_size, n_embd), candle_core::DType::F32, &dev).unwrap(),
+        );
+        tensors.insert(
+            "pos_emb.weight".to_owned(),
+            Tensor::zeros((context, n_embd), candle_core::DType::F32, &dev).unwrap(),
+        );
+        for (name, shape) in [
+            ("blocks.0.ln1.weight", vec![n_embd]),
+            ("blocks.0.ln1.bias", vec![n_embd]),
+            ("blocks.0.attn.qkv.weight", vec![3 * n_embd, n_embd]),
+            ("blocks.0.attn.qkv.bias", vec![3 * n_embd]),
+            ("blocks.0.attn.proj.weight", vec![n_embd, n_embd]),
+            ("blocks.0.attn.proj.bias", vec![n_embd]),
+            ("blocks.0.ln2.weight", vec![n_embd]),
+            ("blocks.0.ln2.bias", vec![n_embd]),
+            ("blocks.0.mlp.fc.weight", vec![4 * n_embd, n_embd]),
+            ("blocks.0.mlp.fc.bias", vec![4 * n_embd]),
+            ("blocks.0.mlp.proj.weight", vec![n_embd, 4 * n_embd]),
+            ("blocks.0.mlp.proj.bias", vec![n_embd]),
+            ("ln_f.weight", vec![n_embd]),
+            ("ln_f.bias", vec![n_embd]),
+        ] {
+            tensors.insert(
+                name.to_owned(),
+                Tensor::zeros(shape, candle_core::DType::F32, &dev).unwrap(),
+            );
+        }
+        candle_core::safetensors::save(&tensors, dir.join("model.safetensors")).unwrap();
+
+        let model = HanZhangP2c::load(&dir).unwrap();
+        assert_eq!(model.score_p2c("ni", &[]).unwrap().len(), 0);
+        let rust_scores = model.score_p2c("ni", &["你", "你好"]).unwrap();
+        assert_eq!(rust_scores.len(), 2);
+        assert!(rust_scores.iter().all(|s| s.is_finite() && *s <= 0.0));
+        // OOV character rejected
+        assert!(model.score_p2c("ni", &["外"]).is_err());
+
+        let c_dir = CString::new(dir.to_str().unwrap()).unwrap();
+        unsafe {
+            let handle = p2c_load(c_dir.as_ptr());
+            assert!(!handle.is_null());
+
+            let keys = CString::new("ni").unwrap();
+            let t1 = CString::new("你").unwrap();
+            let t2 = CString::new("你好").unwrap();
+            let texts = [t1.as_ptr(), t2.as_ptr()];
+            let mut out = [0.0_f64; 2];
+            assert_eq!(
+                p2c_score(handle, keys.as_ptr(), texts.as_ptr(), 2, out.as_mut_ptr()),
+                0
+            );
+            assert!((out[0] - rust_scores[0]).abs() < 1e-6);
+            assert!((out[1] - rust_scores[1]).abs() < 1e-6);
+
+            let oov = CString::new("外").unwrap();
+            let oov_texts = [oov.as_ptr()];
+            let mut oov_out = [0.0_f64; 1];
+            assert_eq!(
+                p2c_score(handle, keys.as_ptr(), oov_texts.as_ptr(), 1, oov_out.as_mut_ptr()),
+                -1
+            );
+
+            p2c_free(handle);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trigram_c_abi_null_checks_and_scoring() {
+        unsafe {
+            assert!(trigram_load(ptr::null()).is_null());
+            trigram_free(ptr::null_mut());
+            assert_eq!(
+                trigram_score_candidates(ptr::null_mut(), ptr::null(), ptr::null(), 0, ptr::null_mut()),
+                -1
+            );
+            assert_eq!(
+                trigram_last_word(ptr::null_mut(), ptr::null(), ptr::null_mut(), 0),
+                -1
+            );
+        }
+
+        let bytes = trigram::tests::build_ngram_bytes(
+            &["<unk>", "灾害", "在", "还", "这次", "是"],
+            &[
+                (-6.0, 0.0),
+                (-4.0, -0.5),
+                (-2.0, -0.3),
+                (-2.5, -0.3),
+                (-3.5, -0.2),
+                (-1.8, -0.4),
+            ],
+            &[
+                ("这次", "灾害", -1.0, -0.2),
+                ("在", "还", -2.0, 0.0),
+                ("灾害", "是", -0.8, 0.0),
+            ],
+            &[("这次", "灾害", "是", -0.3)],
+        );
+        let path = std::env::temp_dir().join(format!(
+            "weasel-lib-trigram-{}.ngram",
+            std::process::id()
+        ));
+        std::fs::write(&path, &bytes).unwrap();
+        let c_path = CString::new(path.to_str().unwrap()).unwrap();
+
+        unsafe {
+            let handle = trigram_load(c_path.as_ptr());
+            let _ = std::fs::remove_file(&path);
+            assert!(!handle.is_null());
+
+            let ctx = CString::new("这次灾害").unwrap();
+            let c1 = CString::new("是").unwrap();
+            let c2 = CString::new("在还").unwrap();
+            let cands = [c1.as_ptr(), c2.as_ptr()];
+            let mut scores = [0.0_f64; 2];
+
+            assert_eq!(
+                trigram_score_candidates(handle, ctx.as_ptr(), cands.as_ptr(), 2, scores.as_mut_ptr()),
+                0
+            );
+            assert!((scores[0] - (-0.3 * std::f64::consts::LN_10)).abs() < 1e-3);
+            assert!(scores[0] > scores[1]);
+
+            // NULL context_before and count=0 succeed safely
+            assert_eq!(
+                trigram_score_candidates(handle, ptr::null(), ptr::null(), 0, ptr::null_mut()),
+                0
+            );
+
+            // last_word extraction + buffer capacity checks
+            let mut buf = [0 as c_char; 32];
+            let len = trigram_last_word(handle, ctx.as_ptr(), buf.as_mut_ptr(), buf.len() as c_int);
+            assert_eq!(len, "灾害".len() as c_int);
+            assert_eq!(CStr::from_ptr(buf.as_ptr()).to_str().unwrap(), "灾害");
+
+            let empty_ctx = CString::new("这次，").unwrap();
+            assert_eq!(
+                trigram_last_word(handle, empty_ctx.as_ptr(), buf.as_mut_ptr(), buf.len() as c_int),
+                0
+            );
+            assert_eq!(CStr::from_ptr(buf.as_ptr()).to_str().unwrap(), "");
+
+            // buffer too small returns -1
+            let mut small = [0 as c_char; 2];
+            assert_eq!(
+                trigram_last_word(handle, ctx.as_ptr(), small.as_mut_ptr(), small.len() as c_int),
+                -1
+            );
+
+            trigram_free(handle);
+        }
+    }
+
+    #[test]
+    fn zhiyi_c_abi_null_checks() {
+        let keys = CString::new("nihao").unwrap();
+        let cand = CString::new("你好").unwrap();
+        let cands = [cand.as_ptr()];
+        let mut score = 0.0_f64;
+
+        unsafe {
+            assert!(zhiyi_load(ptr::null()).is_null());
+            zhiyi_free(ptr::null_mut());
+            assert_eq!(
+                zhiyi_score_candidates(
+                    ptr::null_mut(),
+                    ptr::null(),
+                    keys.as_ptr(),
+                    cands.as_ptr(),
+                    ptr::null(),
+                    1,
+                    &mut score
+                ),
+                -1
+            );
+            assert_eq!(
+                zhiyi_score_candidates(
+                    ptr::NonNull::<ZhiyiHandle>::dangling().as_ptr(),
+                    ptr::null(),
+                    ptr::null(),
+                    cands.as_ptr(),
+                    ptr::null(),
+                    1,
+                    &mut score
+                ),
+                -1
+            );
+            assert_eq!(
+                zhiyi_score_candidates(
+                    ptr::NonNull::<ZhiyiHandle>::dangling().as_ptr(),
+                    ptr::null(),
+                    keys.as_ptr(),
+                    cands.as_ptr(),
+                    ptr::null(),
+                    -1,
+                    &mut score
+                ),
+                -1
+            );
+            assert_eq!(
+                zhiyi_score_candidates(
+                    ptr::NonNull::<ZhiyiHandle>::dangling().as_ptr(),
+                    ptr::null(),
+                    keys.as_ptr(),
+                    ptr::null(),
+                    ptr::null(),
+                    1,
+                    &mut score
+                ),
+                -1
+            );
+        }
     }
 }

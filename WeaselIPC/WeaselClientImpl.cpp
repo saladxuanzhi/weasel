@@ -104,6 +104,28 @@ bool ClientImpl::FetchContext() {
   return ret != 0;
 }
 
+void ClientImpl::UpdateSurroundingText(std::wstring const& text) {
+  if (!_Active())
+    return;
+
+  std::wstring sanitized = text;
+  for (wchar_t& ch : sanitized) {
+    if (ch == L'\r' || ch == L'\n')
+      ch = L' ';
+  }
+  constexpr size_t kMaxSurroundingChars = 1024;
+  if (sanitized.size() > kMaxSurroundingChars) {
+    size_t start = sanitized.size() - kMaxSurroundingChars;
+    if (start < sanitized.size() && sanitized[start] >= 0xDC00 &&
+        sanitized[start] <= 0xDFFF) {
+      ++start;
+    }
+    sanitized = sanitized.substr(start);
+  }
+  channel << L"surrounding=" << sanitized << L"\n.\n";
+  _SendMessage(WEASEL_IPC_UPDATE_SURROUNDING_TEXT, 0, session_id);
+}
+
 bool ClientImpl::ChangePage(bool backward) {
   if (!_Active())
     return false;
@@ -254,6 +276,10 @@ bool Client::ChangePage(bool backward) {
 
 bool Client::FetchContext() {
   return m_pImpl->FetchContext();
+}
+
+void Client::UpdateSurroundingText(std::wstring const& text) {
+  m_pImpl->UpdateSurroundingText(text);
 }
 
 void Client::UpdateInputPosition(RECT const& rc) {

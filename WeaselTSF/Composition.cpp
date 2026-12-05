@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include <InputScope.h>
 #include "WeaselTSF.h"
 #include "EditSession.h"
 #include "ResponseParser.h"
@@ -31,6 +32,11 @@ STDMETHODIMP CStartCompositionEditSession::DoEditSession(TfEditCookie ec) {
   if (pInsertAtSelection->InsertTextAtSelection(ec, TF_IAS_QUERYONLY, NULL, 0,
                                                 &pRangeComposition) != S_OK)
     return hr;
+
+  std::wstring before;
+  bool isPrivate = false;
+  _pTextService->_ReadSurroundingText(ec, _pContext, &before, &isPrivate);
+  _pTextService->_SendSurroundingText(isPrivate ? L"" : before);
 
   com_ptr<ITfContextComposition> pContextComposition;
   com_ptr<ITfComposition> pComposition;
@@ -455,4 +461,110 @@ BOOL WeaselTSF::_IsComposing() {
 
 BOOL WeaselTSF::_IsCurrentComposition(ITfComposition* pComposition) {
   return _pComposition != nullptr && _pComposition == pComposition;
+}
+
+bool WeaselTSF::_ReadSurroundingText(TfEditCookie ec,
+                                     ITfContext* pContext,
+                                     std::wstring* out_before,
+                                     bool* out_private) {
+  if (out_before)
+    out_before->clear();
+  if (out_private)
+    *out_private = false;
+  if (!pContext)
+    return false;
+
+  TF_SELECTION sel{};
+  ULONG fetched = 0;
+  if (FAILED(pContext->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel,
+                                    &fetched)) ||
+      fetched == 0 || sel.range == nullptr) {
+    return false;
+  }
+
+  // GetSelection transfers ownership of sel.range to the caller.
+  com_ptr<ITfRange> range;
+  range.Attach(sel.range);
+
+  if (FAILED(range->Collapse(ec, TF_ANCHOR_START)))
+    return false;
+
+  com_ptr<ITfReadOnlyProperty> pProp;
+  if (SUCCEEDED(pContext->GetAppProperty(GUID_PROP_INPUTSCOPE, &pProp)) &&
+      pProp != nullptr) {
+    VARIANT var;
+    ::VariantInit(&var);
+    if (SUCCEEDED(pProp->GetValue(ec, range, &var)) &&
+        var.vt == VT_UNKNOWN && var.punkVal != nullptr) {
+      com_ptr<ITfInputScope> pInputScope;
+      if (SUCCEEDED(var.punkVal->QueryInterface(
+              IID_ITfInputScope, reinterpret_cast<void**>(&pInputScope))) &&
+          pInputScope != nullptr) {
+        InputScope* pScopes = nullptr;
+        UINT count = 0;
+        if (SUCCEEDED(pInputScope->GetInputScopes(&pScopes, &count)) &&
+            pScopes != nullptr) {
+          bool isPrivate = false;
+          for (UINT i = 0; i < count; ++i) {
+            switch (pScopes[i]) {
+              case IS_PASSWORD:
+              case IS_PRIVATE:
+              case IS_NUMERIC_PASSWORD:
+              case IS_NUMERIC_PIN:
+              case IS_ALPHANUMERIC_PIN:
+                isPrivate = true;
+                break;
+              default:
+                break;
+            }
+            if (isPrivate)
+              break;
+          }
+          ::CoTaskMemFree(pScopes);
+          if (isPrivate) {
+            ::VariantClear(&var);
+            if (out_private)
+              *out_private = true;
+            if (out_before)
+              out_before->clear();
+            return true;
+          }
+        }
+      }
+    }
+    ::VariantClear(&var);
+  }
+
+  LONG shifted = 0;
+  if (SUCCEEDED(range->ShiftStart(ec, -64, &shifted, NULL)) && shifted != 0) {
+    WCHAR buf[65] = {0};
+    ULONG fetchedChars = 0;
+    if (SUCCEEDED(range->GetText(ec, 0, buf, 64, &fetchedChars))) {
+      if (fetchedChars > 64)
+        fetchedChars = 64;
+      if (out_before)
+        out_before->assign(buf, fetchedChars);
+    }
+  }
+
+  return true;
+}
+
+void WeaselTSF::_SendSurroundingText(const std::wstring& text) {
+  if (_hasLastSurroundingText && text == _lastSurroundingText)
+    return;
+  if (!_EnsureServerConnected())
+    return;
+  m_client.UpdateSurroundingText(text);
+  _lastSurroundingText = text;
+  _hasLastSurroundingText = true;
+}
+
+void WeaselTSF::_ResetSurroundingText(bool notifyServer) {
+  if (notifyServer && _hasLastSurroundingText &&
+      !_lastSurroundingText.empty() && m_client.Echo()) {
+    m_client.UpdateSurroundingText(L"");
+  }
+  _lastSurroundingText.clear();
+  _hasLastSurroundingText = false;
 }

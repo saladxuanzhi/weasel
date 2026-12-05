@@ -49,9 +49,12 @@ test = r'''
 using namespace std::chrono_literals;
 struct Candidate { char* text; double score; };
 std::atomic<int> entered{0}, notified{0};
-void* load(const char*) { return reinterpret_cast<void*>(1); }
+std::atomic<int> zhiyi_entered{0};
+bool g_export_optional = true;
+bool g_fail_p2c_load = false;
+void* load(const char*) { return g_fail_p2c_load ? nullptr : reinterpret_cast<void*>(1); }
 void release(void*) {}
-const char* error() { return ""; }
+const char* error() { return "mock error"; }
 int convert(void*, const char* keys, int, int, Candidate** out) {
   ++entered;
   std::this_thread::sleep_for(60ms);
@@ -63,13 +66,60 @@ int convert(void*, const char* keys, int, int, Candidate** out) {
   return 1;
 }
 void freeCandidates(Candidate* c,int) { delete[] c[0].text; delete[] c; }
+int p2cScore(void*, const char* keys, const char* const* texts, int count, double* out_scores) {
+  if (std::strcmp(keys, "err") == 0) return -1;
+  for (int i = 0; i < count; ++i)
+    out_scores[i] = -static_cast<double>(std::strlen(texts[i]) + i);
+  return 0;
+}
+void* trigramLoad(const char* path) {
+  return (path && std::strcmp(path, "bad_tri") == 0) ? nullptr : reinterpret_cast<void*>(2);
+}
+void trigramFree(void*) {}
+int trigramScore(void*, const char* ctx, const char* const* cands, int count, double* out_scores) {
+  if (std::strcmp(ctx, "err") == 0) return -1;
+  for (int i = 0; i < count; ++i)
+    out_scores[i] = std::strcmp(cands[i], "best") == 0 ? 1.5 : -0.5 * static_cast<double>(i);
+  return 0;
+}
+int trigramLastWord(void*, const char*, char* out_buf, int out_cap) {
+  if (out_buf && out_cap > 0) out_buf[0] = '\0';
+  return 0;
+}
+void* zhiyiLoad(const char* dir) {
+  return (dir && std::strcmp(dir, "bad_zhiyi") == 0) ? nullptr : reinterpret_cast<void*>(3);
+}
+void zhiyiFree(void*) {}
+int zhiyiScore(void*, const char* ctx, const char* keys, const char* const* cands,
+               const char* const* syls, int count, double* out_scores) {
+  ++zhiyi_entered;
+  std::this_thread::sleep_for(60ms);
+  if (std::strcmp(keys, "error") == 0) return -1;
+  (void)ctx;
+  for (int i = 0; i < count; ++i) {
+    double base = std::strcmp(cands[i], "target") == 0 ? 2.5 : -1.0;
+    if (syls && syls[i] && std::strlen(syls[i]) > 0) base += 0.25;
+    out_scores[i] = base - 0.1 * static_cast<double>(i);
+  }
+  return 0;
+}
 HMODULE LoadLibraryW(const wchar_t*) { return reinterpret_cast<void*>(1); }
 FARPROC GetProcAddress(HMODULE,const char* name) {
   if(!std::strcmp(name,"p2c_load")) return reinterpret_cast<FARPROC>(load);
   if(!std::strcmp(name,"p2c_free")) return reinterpret_cast<FARPROC>(release);
   if(!std::strcmp(name,"p2c_last_error")) return reinterpret_cast<FARPROC>(error);
   if(!std::strcmp(name,"p2c_convert")) return reinterpret_cast<FARPROC>(convert);
-  return reinterpret_cast<FARPROC>(freeCandidates);
+  if(!std::strcmp(name,"p2c_candidates_free")) return reinterpret_cast<FARPROC>(freeCandidates);
+  if(!g_export_optional) return nullptr;
+  if(!std::strcmp(name,"p2c_score")) return reinterpret_cast<FARPROC>(p2cScore);
+  if(!std::strcmp(name,"trigram_load")) return reinterpret_cast<FARPROC>(trigramLoad);
+  if(!std::strcmp(name,"trigram_free")) return reinterpret_cast<FARPROC>(trigramFree);
+  if(!std::strcmp(name,"trigram_score_candidates")) return reinterpret_cast<FARPROC>(trigramScore);
+  if(!std::strcmp(name,"trigram_last_word")) return reinterpret_cast<FARPROC>(trigramLastWord);
+  if(!std::strcmp(name,"zhiyi_load")) return reinterpret_cast<FARPROC>(zhiyiLoad);
+  if(!std::strcmp(name,"zhiyi_free")) return reinterpret_cast<FARPROC>(zhiyiFree);
+  if(!std::strcmp(name,"zhiyi_score_candidates")) return reinterpret_cast<FARPROC>(zhiyiScore);
+  return nullptr;
 }
 template<class F> void waitFor(F predicate) {
   auto until=std::chrono::steady_clock::now()+2s;
@@ -138,6 +188,113 @@ int main(int argc, char** argv) {
   assert(engine.Result(1,"error",&texts) && texts.empty());
   engine.Stop();
   assert(!engine.available());
+  assert(!engine.trigram_available());
+  assert(!engine.zhiyi_available());
+
+  // Backward compatibility: optional exports missing still allows P2C Start.
+  {
+    g_export_optional = false;
+    weasel::P2cEngine compat;
+    weasel::P2cEngine::Config ccfg;
+    ccfg.dll_path = L"fake"; ccfg.model_path = L"fake";
+    ccfg.trigram_model_path = L"fake_tri"; ccfg.zhiyi_model_dir = L"fake_zhiyi";
+    assert(compat.Start(ccfg));
+    assert(compat.available());
+    assert(!compat.trigram_available());
+    assert(!compat.zhiyi_available());
+    std::vector<double> scores;
+    assert(!compat.ScoreP2c("abc", {"甲"}, &scores));
+    assert(!compat.ScoreTrigram("ctx", {"甲"}, &scores));
+    compat.Stop();
+    g_export_optional = true;
+  }
+
+  // Trigram-only and Zhiyi-only partial loading, plus p2c_load failure fallback.
+  {
+    weasel::P2cEngine tri_only;
+    weasel::P2cEngine::Config tcfg;
+    tcfg.dll_path = L"fake"; tcfg.trigram_model_path = L"tri.qjm";
+    assert(tri_only.Start(tcfg));
+    assert(!tri_only.available() && tri_only.trigram_available() && !tri_only.zhiyi_available());
+    std::vector<double> scores;
+    assert(tri_only.ScoreTrigram("今天", {"other", "best"}, &scores));
+    assert(scores.size() == 2 && scores[1] > scores[0]);
+    assert(!tri_only.ScoreTrigram("err", {"other", "best"}, &scores) && scores.empty());
+    tri_only.Stop();
+
+    g_fail_p2c_load = true;
+    weasel::P2cEngine fail_all;
+    weasel::P2cEngine::Config fcfg;
+    fcfg.dll_path = L"fake"; fcfg.model_path = L"bad";
+    assert(!fail_all.Start(fcfg));
+    assert(!fail_all.error().empty());
+
+    weasel::P2cEngine partial;
+    fcfg.zhiyi_model_dir = L"zhiyi_dir";
+    assert(partial.Start(fcfg));
+    assert(!partial.available() && partial.zhiyi_available());
+    partial.Stop();
+    g_fail_p2c_load = false;
+  }
+
+  // Full engine: ScoreP2c, ScoreTrigram, async RequestZhiyi / ZhiyiResult.
+  {
+    notified = 0;
+    zhiyi_entered = 0;
+    weasel::P2cEngine full;
+    weasel::P2cEngine::Config fcfg;
+    fcfg.dll_path = L"fake";
+    fcfg.model_path = L"fake_p2c";
+    fcfg.trigram_model_path = L"fake_tri";
+    fcfg.zhiyi_model_dir = L"fake_zhiyi";
+    fcfg.debounce_ms = 1;
+    full.SetReadyCallback([](uintptr_t, void*) { ++notified; }, nullptr);
+    assert(full.Start(fcfg));
+    assert(full.available() && full.trigram_available() && full.zhiyi_available());
+
+    std::vector<double> scores;
+    assert(full.ScoreP2c("jintian", {"今天", "今天天"}, &scores));
+    assert(scores.size() == 2 && scores[0] > scores[1]);
+    assert(!full.ScoreP2c("err", {"今天"}, &scores) && scores.empty());
+
+    assert(full.ScoreTrigram("我在", {"家", "best"}, &scores));
+    assert(scores.size() == 2 && scores[1] > scores[0]);
+
+    // Zhiyi Clear cancels in-flight request.
+    full.RequestZhiyi(1, "id_cancel", "我在", "jia", {"家", "target"}, {"jia", "jia"});
+    waitFor([] { return zhiyi_entered == 1; });
+    full.Clear(1);
+    std::this_thread::sleep_for(90ms);
+    assert(!full.ZhiyiResult(1, "id_cancel", &scores) && notified == 0);
+
+    // Zhiyi completes and validates identity.
+    full.RequestZhiyi(1, "id_ok", "我在", "jia", {"家", "target"}, {"jia", "jia"});
+    waitFor([] { return notified == 1; });
+    assert(!full.ZhiyiResult(1, "id_wrong", &scores));
+    assert(full.ZhiyiResult(1, "id_ok", &scores) && scores.size() == 2);
+    assert(scores[1] > scores[0]);
+
+    // ClearAll clears Zhiyi results.
+    full.ClearAll();
+    assert(!full.ZhiyiResult(1, "id_ok", &scores));
+
+    // Superseding: new Zhiyi request discards older in-flight request.
+    full.RequestZhiyi(1, "id_old", "我在", "jia", {"家", "target"}, {"jia", "jia"});
+    waitFor([] { return zhiyi_entered == 3; });
+    full.RequestZhiyi(1, "id_new", "我在", "jia", {"target", "家"}, {"jia", "jia"});
+    waitFor([] { return notified == 2; });
+    assert(!full.ZhiyiResult(1, "id_old", &scores));
+    assert(full.ZhiyiResult(1, "id_new", &scores) && scores.size() == 2);
+    assert(scores[0] > scores[1]);
+
+    // Error return from zhiyi_score_candidates completes with empty scores so polling stops.
+    full.RequestZhiyi(1, "id_err", "我在", "error", {"家"}, {"jia"});
+    waitFor([] { return notified == 3; });
+    assert(full.ZhiyiResult(1, "id_err", &scores) && scores.empty());
+
+    full.Stop();
+    assert(!full.available() && !full.trigram_available() && !full.zhiyi_available());
+  }
 
   // Choice memory: record, reload, best selection, halving/eviction, forget, clear.
   {

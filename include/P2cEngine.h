@@ -23,6 +23,8 @@ class P2cEngine {
   struct Config {
     std::wstring dll_path;
     std::wstring model_path;
+    std::wstring trigram_model_path;
+    std::wstring zhiyi_model_dir;
     // 停键多久之后才推理。一次推理 20~230 ms，80 ms 已经能把连续击键合并掉。
     int debounce_ms = 80;
     int beam = 5;
@@ -43,13 +45,33 @@ class P2cEngine {
   void Stop();
 
   bool available() const;
+  bool trigram_available() const;
+  bool zhiyi_available() const;
   std::wstring error() const;
+
+  // 同步用章句三元模型给候选打分。
+  bool ScoreTrigram(const std::string& context_utf8,
+                    const std::vector<std::string>& candidates_utf8,
+                    std::vector<double>* out_scores) const;
+
+  // 同步用 P2C 模型给已有候选打分（O2）。
+  bool ScoreP2c(const std::string& keys,
+                const std::vector<std::string>& candidates_utf8,
+                std::vector<double>* out_scores) const;
 
   // 这段输入值不值得问模型（长度门槛 + 全是小写字母）。
   bool WorthAsking(const std::string& keys) const;
 
   // 登记一次请求，keys 是不带分隔的小写全拼。
   void Request(uintptr_t session_key, const std::string& keys);
+
+  // 登记一次致一异步重排请求。
+  void RequestZhiyi(uintptr_t session_key,
+                    const std::string& identity,
+                    const std::string& context_utf8,
+                    const std::string& keys,
+                    const std::vector<std::string>& candidates_utf8,
+                    const std::vector<std::string>& syllables_utf8);
 
   // 丢弃这个会话的请求与结果。
   void Clear(uintptr_t session_key);
@@ -59,6 +81,11 @@ class P2cEngine {
   bool Result(uintptr_t session_key,
               const std::string& keys,
               std::vector<std::wstring>* texts) const;
+
+  // 取致一结果。只有结果确实对应当前 identity 时才返回 true。
+  bool ZhiyiResult(uintptr_t session_key,
+                   const std::string& identity,
+                   std::vector<double>* out_scores) const;
 
   void SetReadyCallback(ReadyCallback cb, void* context);
 

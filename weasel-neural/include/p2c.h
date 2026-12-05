@@ -71,6 +71,80 @@ void p2c_candidates_free(P2cCandidate* candidates, int count);
 /* 字表里有没有这些字。0 = 没有（或出错），1 = 有。字表外的字模型算不准。 */
 int p2c_knows(P2cHandle* handle, const char* text);
 
+/*
+ * 对已有整句候选计算 log P(候选 | 完整拼音)，结果写入 out_scores[0..count]。
+ * 若任一候选含字表外字或发生其他错误，返回 -1 并写入 p2c_last_error()；成功返回 0。
+ */
+int p2c_score(P2cHandle* handle,
+              const char* keys,
+              const char* const* texts,
+              int count,
+              double* out_scores);
+
+/* ---------------------------------------------------------------------------
+ * 词级三元语言模型（Trigram）
+ * --------------------------------------------------------------------------- */
+
+typedef struct TrigramHandle TrigramHandle;
+
+/*
+ * 加载三元语言模型（支持 .qjm 与原始 ZYNGRAM1 .ngram 文件）。
+ * 失败返回 NULL，原因见 p2c_last_error()。
+ */
+TrigramHandle* trigram_load(const char* model_path);
+
+/* 释放句柄。传 NULL 安全。 */
+void trigram_free(TrigramHandle* handle);
+
+/*
+ * 使用三元模型给候选打自然对数分 ln P(候选 | 上文)，写入 out_scores[0..count]。
+ * context_before 可为 NULL 或空串（表示无上文）。成功返回 0，失败返回 -1。
+ */
+int trigram_score_candidates(TrigramHandle* handle,
+                             const char* context_before,
+                             const char* const* candidates,
+                             int count,
+                             double* out_scores);
+
+/*
+ * 提取 context_before 末尾汉字切分出的最后一个词写入 out_buf（含 '\0'）。
+ * 返回写入的 UTF-8 字节数（不含 '\0'）：无末词时写入空串并返回 0；
+ * 出错或缓冲区不足返回 -1。
+ */
+int trigram_last_word(TrigramHandle* handle,
+                      const char* context_before,
+                      char* out_buf,
+                      int out_cap);
+
+/* ---------------------------------------------------------------------------
+ * 知意选词重排模型（Zhiyi）
+ * --------------------------------------------------------------------------- */
+
+typedef struct ZhiyiHandle ZhiyiHandle;
+
+/*
+ * 加载知意选词模型目录（含 tokenizer.json / unified_vocab.json / config.json / model.safetensors）。
+ * 失败返回 NULL，原因见 p2c_last_error()。
+ */
+ZhiyiHandle* zhiyi_load(const char* model_dir);
+
+/* 释放句柄。传 NULL 安全。 */
+void zhiyi_free(ZhiyiHandle* handle);
+
+/*
+ * 使用知意模型给候选打分（越大越合适），写入 out_scores[0..count]。
+ * context_before 可为 NULL 或空串；syllables_csv 可为 NULL，非空时为长度 count 的数组，
+ * 其中每项可为 NULL / 空串（退回按键字母单元）或逗号分隔音节（如 "zhong,guo"）。
+ * 成功返回 0，失败返回 -1，原因见 p2c_last_error()。
+ */
+int zhiyi_score_candidates(ZhiyiHandle* handle,
+                           const char* context_before,
+                           const char* keys,
+                           const char* const* candidates,
+                           const char* const* syllables_csv,
+                           int count,
+                           double* out_scores);
+
 #ifdef __cplusplus
 }  /* extern "C" */
 #endif

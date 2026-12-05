@@ -35,6 +35,20 @@ p2c:
   # 少于这么多字母的输入不问模型
   min_keys: 12
 
+# 章句·词级三元重排模型（可选）。需要 weasel_p2c.dll 与 zhangju-full.qjm（或 zhangju-lite.qjm）
+# 放在 WeaselServer.exe 旁边或用户目录；找不到时自动关闭。
+trigram:
+  enabled: true
+  # model: C:\path\to\zhangju-full.qjm
+  weight: 0.6
+
+# 致一·上下文融合重排模型（可选）。需要 weasel_p2c.dll 与 zhiyi 目录
+# 放在 WeaselServer.exe 旁边或用户目录；找不到时自动关闭。
+zhiyi:
+  enabled: true
+  # model: C:\path\to\zhiyi
+  weight: 1.0
+
 style:
   antialias_mode: default
   ascii_tip_follow_cursor: false
