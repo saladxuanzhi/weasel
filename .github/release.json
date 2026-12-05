@@ -1,6 +1,6 @@
 {
-  "tag": "0.17.4-neural.1",
-  "name": "小狼毫 0.17.4-neural.1 · 本地长句生成版",
-  "source_sha": "25df88ccd8e896ba4805fe31c848f40ba3d0e249",
-  "run_id": 41183960906
+  "tag": "0.17.4-neural.2",
+  "name": "小狼毫 0.17.4-neural.2 · 上下文重排与长句生成版",
+  "source_sha": "b717891286a5003b2493bffc6a204327e90a2c3a",
+  "run_id": 47513026075
 }
