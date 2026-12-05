@@ -2169,11 +2169,9 @@ void RimeWithWeaselHandler::_P2cInject(WeaselSessionId ipc_id,
               ctx.composition.sel_start >= 0
                   ? static_cast<size_t>(ctx.composition.sel_start)
                   : 0;
-          if (sel_start > preedit.size())
-            sel_start = preedit.size();
-          in_comp_prefix = preedit.substr(0, sel_start);
-          parsed_ok =
-              weasel::ParseRerankPreedit(preedit.substr(sel_start), &parsed);
+          if (sel_start == 0) {
+            parsed_ok = weasel::ParseRerankPreedit(preedit, &parsed);
+          }
         }
         rime_api->free_context(&ctx);
       }
