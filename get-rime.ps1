@@ -1,4 +1,4 @@
-param (
+﻿param (
   [switch]$h, [string]$help, [string]$proxy, [string]$tag, [string]$os, [string]$build_variant, [boolean]$extract, [string]$use
 )
 if ($h -or $help -eq "--help") {
@@ -41,6 +41,7 @@ if ($h -or $help -eq "--help") {
   exit
 }
 function SafeExit {
+  param([int]$ExitCode = 0)
   function SafeDelVars {
     param ( $vars)
     $vars | ForEach-Object {
@@ -51,7 +52,7 @@ function SafeExit {
     }
   }
   SafeDelVars @("authorization", "proxy_", "api_pat", "url_pat", "url_replace")
-  exit
+  exit $ExitCode
 }
 # set $os if $os not provide
 if (!$os) {
@@ -114,13 +115,16 @@ $webRequestParams = @{
   Uri = $apiUrl
   Headers = @{ Accept = "application/vnd.github.v3+json" }
 }
+if (($api_pat -match "^https://api.github.com.*$") -and !$authorization -and $env:GITHUB_TOKEN) {
+  $authorization = $env:GITHUB_TOKEN
+}
 if (($api_pat -match "^https://api.github.com.*$") -and $authorization) {
-  $webRequestParams.Headers.Authorization = "token $authorization"
+  $webRequestParams.Headers.Authorization = "Bearer $authorization"
 } elseif ($authorization) {
   Write-Host "⛔ Caution:
   $api_pat is not original api url
   authorization should be removed or commented for security"
-  SafeExit
+  SafeExit -ExitCode 1
 }
 
 if (!$proxy -and $proxy_) {
@@ -130,12 +134,20 @@ if ($proxy) {
   $webRequestParams.Proxy = $proxy
   $webRequestParams.ProxyCredential = $proxyCredential
 }
-# try request response
-try {
-  $response = Invoke-RestMethod @webRequestParams
-} catch {
-  Write-Host "❌ Error Invoke-RestMethod @webRequestParams: $($_.Exception.Message)"
-  SafeExit
+# try request response (retry transient failures / rate limits)
+$response = $null
+for ($attempt = 1; $attempt -le 3; $attempt++) {
+  try {
+    $response = Invoke-RestMethod @webRequestParams
+    break
+  } catch {
+    Write-Host "❌ Error Invoke-RestMethod @webRequestParams (attempt $attempt/3): $($_.Exception.Message)"
+    if ($attempt -lt 3) {
+      Start-Sleep -Seconds ($attempt * 2)
+    } else {
+      SafeExit -ExitCode 1
+    }
+  }
 }
 # check 7z available
 try {
@@ -156,7 +168,7 @@ try {
       $cmdOk = $true
     } catch{
       Write-Host "Error download 7z commandline tool";
-      SafeExit
+      SafeExit -ExitCode 1
     }
   }
 }
@@ -346,8 +358,13 @@ if ($null -ne $response.assets -and $response.assets.Count -gt 0) {
           MyCopyItem -src $dir64 -subpath "share\opencc\*.*"      -dest "output\data\opencc\"
           Remove-Item -Path $dir64 -Recurse -Force -Confirm:$false -ErrorAction SilentlyContinue
           Remove-Item -Path $dir86 -Recurse -Force -Confirm:$false -ErrorAction SilentlyContinue
+          if (-not (Test-Path ".\include\rime_api.h")) {
+            Write-Host "❌ Error: include\rime_api.h was not extracted"
+            SafeExit -ExitCode 1
+          }
         } else {
           Write-Host "❌ current directory is not a weasel source directory"
+          SafeExit -ExitCode 1
         }
       } elseif ($use -eq "weasel") {
         if ([Environment]::Is64BitOperatingSystem) {
@@ -385,5 +402,6 @@ if ($null -ne $response.assets -and $response.assets.Count -gt 0) {
   }
 } else {
   Write-Host "❌ Error: No assets found for the latest release."
+  SafeExit -ExitCode 1
 }
 SafeExit

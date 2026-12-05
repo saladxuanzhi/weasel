@@ -489,8 +489,13 @@ bool WeaselTSF::_ReadSurroundingText(TfEditCookie ec,
   if (FAILED(range->Collapse(ec, TF_ANCHOR_START)))
     return false;
 
+  static constexpr GUID kGuidPropInputScope = {
+      0x1713dd5a,
+      0x68e7,
+      0x4a5b,
+      {0x9a, 0xf6, 0x59, 0x2a, 0x59, 0x5c, 0x77, 0x8d}};
   com_ptr<ITfReadOnlyProperty> pProp;
-  if (SUCCEEDED(pContext->GetAppProperty(GUID_PROP_INPUTSCOPE, &pProp)) &&
+  if (SUCCEEDED(pContext->GetAppProperty(kGuidPropInputScope, &pProp)) &&
       pProp != nullptr) {
     VARIANT var;
     ::VariantInit(&var);
@@ -498,7 +503,8 @@ bool WeaselTSF::_ReadSurroundingText(TfEditCookie ec,
         var.vt == VT_UNKNOWN && var.punkVal != nullptr) {
       com_ptr<ITfInputScope> pInputScope;
       if (SUCCEEDED(var.punkVal->QueryInterface(
-              IID_ITfInputScope, reinterpret_cast<void**>(&pInputScope))) &&
+              __uuidof(ITfInputScope),
+              reinterpret_cast<void**>(&pInputScope))) &&
           pInputScope != nullptr) {
         InputScope* pScopes = nullptr;
         UINT count = 0;

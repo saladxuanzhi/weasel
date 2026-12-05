@@ -129,9 +129,13 @@ jobs:
 
       - name: Get Rime files
         shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
           .\get-rime.ps1 -use dev
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path include\rime_api.h)) { throw "include\rime_api.h missing after get-rime.ps1" }
 
       - name: Build data
         shell: pwsh

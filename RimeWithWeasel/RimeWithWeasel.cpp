@@ -2168,7 +2168,7 @@ void RimeWithWeaselHandler::_P2cInject(WeaselSessionId ipc_id,
 
     const std::string effective_context =
         _EffectiveContext(ipc_id, in_comp_prefix);
-    const size_t top_k = std::min<size_t>(9, n_cands);
+    const size_t top_k = n_cands < 9 ? n_cands : 9;
     static constexpr double CHINESE_RANK_LOG_PROB[9] = {
         -0.071, -3.443, -4.197, -4.944, -5.683, -6.077, -6.554, -6.611, -6.736};
 
