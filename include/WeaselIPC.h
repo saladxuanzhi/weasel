@@ -36,6 +36,7 @@ enum WEASEL_IPC_COMMAND {
   // TSF 用它来刷新候选窗口。
   WEASEL_IPC_FETCH_CONTEXT,
   WEASEL_IPC_UPDATE_SURROUNDING_TEXT,
+  WEASEL_IPC_QUERY_RERANK,
   WEASEL_IPC_LAST_COMMAND
 };
 
@@ -95,6 +96,7 @@ struct RequestHandler {
   virtual void FetchContext(DWORD session_id, EatLine eat) {}
   // 更新光标前的上下文文本，供上下文重排使用。
   virtual void UpdateSurroundingText(LPWSTR buffer, DWORD session_id) {}
+  virtual bool IsRerankEnabled() const { return false; }
 };
 
 // 處理server端回應之物件
@@ -158,6 +160,8 @@ class Client {
   bool FetchContext();
   // 更新光标前的上下文文本
   void UpdateSurroundingText(std::wstring const& text);
+  // 查询服务端重排模型当前是否开启
+  bool IsRerankEnabled();
   // 读取server返回的数据
   bool GetResponseData(ResponseHandler handler);
 

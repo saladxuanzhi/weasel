@@ -2,6 +2,7 @@
 #include <RimeWithWeasel.h>
 #include <P2cCandidateIndex.h>
 #include <P2cComposition.h>
+#include <RerankFilter.h>
 #include <StringAlgorithm.hpp>
 #include <WeaselConstants.h>
 #include <WeaselStyleColor.h>
@@ -31,15 +32,6 @@ std::string TailUtf8Codepoints(const std::string& s, size_t max_cp) {
     }
   }
   return s;
-}
-
-size_t CountUtf8Codepoints(const std::string& s) {
-  size_t cp = 0;
-  for (unsigned char ch : s) {
-    if ((ch & 0xC0) != 0x80)
-      ++cp;
-  }
-  return cp;
 }
 
 void RenumberNumericLabels(std::vector<weasel::Text>& labels) {
@@ -1700,6 +1692,7 @@ void RimeWithWeaselHandler::_LoadP2cSettings(RimeConfig* config) {
 
   if (!p2c_enabled && !m_trigram_enabled && !m_zhiyi_enabled) {
     LOG(INFO) << "p2c/trigram/zhiyi: disabled by config";
+    m_rerank_enabled.store(false);
     m_p2c.Stop();
     return;
   }
@@ -1792,6 +1785,7 @@ void RimeWithWeaselHandler::_LoadP2cSettings(RimeConfig* config) {
   if (cfg.model_path.empty() && cfg.trigram_model_path.empty() &&
       cfg.zhiyi_model_dir.empty()) {
     LOG(INFO) << "p2c: no neural model files found, running without them";
+    m_rerank_enabled.store(false);
     m_p2c.Stop();
     return;
   }
@@ -1816,14 +1810,39 @@ void RimeWithWeaselHandler::_LoadP2cSettings(RimeConfig* config) {
                 << wtou8(cfg.trigram_model_path);
     if (m_p2c.zhiyi_available())
       LOG(INFO) << "zhiyi: model loaded from " << wtou8(cfg.zhiyi_model_dir);
+    m_rerank_enabled.store((m_trigram_enabled && m_p2c.trigram_available()) ||
+                           (m_zhiyi_enabled && m_p2c.zhiyi_available()));
   } else {
+    m_rerank_enabled.store(false);
     LOG(WARNING) << "p2c: unavailable, " << wtou8(m_p2c.error());
   }
 }
 
+bool RimeWithWeaselHandler::ToggleRerankEnabled() {
+  const bool next = !m_rerank_enabled.load();
+  m_rerank_enabled.store(next);
+  {
+    std::lock_guard<std::mutex> lock(m_p2c_mutex);
+    for (auto& kv : m_p2c_sessions) {
+      kv.second.zhiyi_pending = false;
+      kv.second.zhiyi_identity.clear();
+      kv.second.visual_to_librime.clear();
+      if (kv.second.top_text.empty()) {
+        kv.second.active = false;
+        kv.second.highlight = 0;
+      }
+    }
+  }
+  m_p2c.ClearAll();
+  LOG(INFO) << "rerank: " << (next ? "enabled" : "disabled");
+  return true;
+}
+
 bool RimeWithWeaselHandler::_HasAnyNeuralModel() const {
-  return m_p2c_enabled || (m_trigram_enabled && m_p2c.trigram_available()) ||
-         (m_zhiyi_enabled && m_p2c.zhiyi_available());
+  return m_p2c_enabled ||
+         (m_rerank_enabled.load() &&
+          ((m_trigram_enabled && m_p2c.trigram_available()) ||
+           (m_zhiyi_enabled && m_p2c.zhiyi_available())));
 }
 
 std::string RimeWithWeaselHandler::_EffectiveContext(
@@ -1933,12 +1952,14 @@ void RimeWithWeaselHandler::_P2cSchedule(WeaselSessionId ipc_id) {
   RimeSessionId session_id = to_session_id(ipc_id);
   RIME_STRUCT(RimeStatus, status);
   bool composing = false;
+  bool ascii_mode = false;
   if (session_id && rime_api->get_status(session_id, &status)) {
     composing = !!status.is_composing;
+    ascii_mode = !!status.is_ascii_mode;
     rime_api->free_status(&status);
   }
 
-  if (!composing) {
+  if (!composing || ascii_mode) {
     _P2cClear(ipc_id);
     return;
   }
@@ -2051,9 +2072,13 @@ bool RimeWithWeaselHandler::_P2cWaiting(WeaselSessionId ipc_id) {
     auto it = m_p2c_sessions.find(ipc_id);
     if (it != m_p2c_sessions.end() && it->second.zhiyi_pending &&
         !it->second.suppressed) {
-      if (!m_p2c.ZhiyiResult(ipc_id, it->second.zhiyi_identity, nullptr))
+      if (!m_rerank_enabled.load()) {
+        it->second.zhiyi_pending = false;
+      } else if (!m_p2c.ZhiyiResult(ipc_id, it->second.zhiyi_identity, nullptr)) {
         return true;
-      it->second.zhiyi_pending = false;
+      } else {
+        it->second.zhiyi_pending = false;
+      }
     }
   }
   if (!m_p2c_enabled)
@@ -2084,12 +2109,15 @@ void RimeWithWeaselHandler::_P2cInject(WeaselSessionId ipc_id,
                                        CandidateInfo& cinfo) {
   if (!_HasAnyNeuralModel() || cinfo.candies.empty() || ipc_id == 0)
     return;
+  RimeSessionId session_id = to_session_id(ipc_id);
+  if (!session_id || rime_api->get_option(session_id, "ascii_mode"))
+    return;
   if (m_p2c_show_source) {
     for (auto& comment : cinfo.comments)
       comment.str.append(L"〔Rime〕");
   }
   char preferred[1024] = {};
-  if (rime_api->get_property(to_session_id(ipc_id), "contextual_pair_preferred",
+  if (rime_api->get_property(session_id, "contextual_pair_preferred",
                              preferred, sizeof(preferred)) &&
       cinfo.candies.front().str == u8tow(preferred))
     return;
@@ -2119,14 +2147,14 @@ void RimeWithWeaselHandler::_P2cInject(WeaselSessionId ipc_id,
   const size_t n_cands = cinfo.candies.size();
   std::vector<int> visual_to_librime;
 
-  const bool want_trigram = m_trigram_enabled && m_p2c.trigram_available();
-  const bool want_zhiyi = m_zhiyi_enabled && m_p2c.zhiyi_available();
+  const bool rerank_on = m_rerank_enabled.load();
+  const bool want_trigram = rerank_on && m_trigram_enabled && m_p2c.trigram_available();
+  const bool want_zhiyi = rerank_on && m_zhiyi_enabled && m_p2c.zhiyi_available();
   if ((want_trigram || want_zhiyi) && n_cands >= 2) {
     std::string in_comp_prefix;
-    std::string rerank_keys;
-    std::vector<std::string> syllable_tokens;
-    RimeSessionId session_id = to_session_id(ipc_id);
-    if (session_id) {
+    weasel::RerankPreedit parsed;
+    bool parsed_ok = false;
+    {
       RIME_STRUCT(RimeContext, ctx);
       if (rime_api->get_context(session_id, &ctx)) {
         if (ctx.composition.preedit) {
@@ -2138,177 +2166,166 @@ void RimeWithWeaselHandler::_P2cInject(WeaselSessionId ipc_id,
           if (sel_start > preedit.size())
             sel_start = preedit.size();
           in_comp_prefix = preedit.substr(0, sel_start);
-          std::string remaining = preedit.substr(sel_start);
-          const std::string soft_cursor = "\xe2\x80\xb8";
-          if (remaining.size() >= soft_cursor.size() &&
-              remaining.compare(remaining.size() - soft_cursor.size(),
-                                soft_cursor.size(), soft_cursor) == 0) {
-            remaining.resize(remaining.size() - soft_cursor.size());
-          }
-          std::string current_syl;
-          for (char ch : remaining) {
-            char lower =
-                (ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch + ('a' - 'A')) : ch;
-            if (lower >= 'a' && lower <= 'z') {
-              rerank_keys.push_back(lower);
-              current_syl.push_back(lower);
-            } else if (ch == ' ' || ch == '\'') {
-              if (!current_syl.empty()) {
-                syllable_tokens.push_back(std::move(current_syl));
-                current_syl.clear();
-              }
-            }
-          }
-          if (!current_syl.empty())
-            syllable_tokens.push_back(std::move(current_syl));
+          parsed_ok =
+              weasel::ParseRerankPreedit(preedit.substr(sel_start), &parsed);
         }
         rime_api->free_context(&ctx);
       }
     }
 
-    const std::string effective_context =
-        _EffectiveContext(ipc_id, in_comp_prefix);
     const size_t top_k = n_cands < 9 ? n_cands : 9;
-    static constexpr double CHINESE_RANK_LOG_PROB[9] = {
-        -0.071, -3.443, -4.197, -4.944, -5.683, -6.077, -6.554, -6.611, -6.736};
-
     std::vector<std::string> cand_utf8;
-    cand_utf8.reserve(top_k);
-    for (size_t i = 0; i < top_k; ++i)
-      cand_utf8.push_back(wtou8(unescape_string(cinfo.candies[i].str)));
+    std::vector<size_t> eligible;
+    if (parsed_ok) {
+      cand_utf8.reserve(top_k);
+      for (size_t i = 0; i < top_k; ++i)
+        cand_utf8.push_back(wtou8(unescape_string(cinfo.candies[i].str)));
+      eligible =
+          weasel::SelectRerankCandidates(cand_utf8, parsed.syllables.size());
+    }
 
-    std::vector<double> combined(top_k, 0.0);
-    bool have_scores = false;
+    if (eligible.size() >= 2) {
+      const std::string effective_context =
+          _EffectiveContext(ipc_id, in_comp_prefix);
+      static constexpr double CHINESE_RANK_LOG_PROB[9] = {
+          -0.071, -3.443, -4.197, -4.944, -5.683, -6.077, -6.554, -6.611, -6.736};
 
-    if (want_zhiyi && !rerank_keys.empty()) {
-      std::string zhiyi_id = effective_context + "\n" + rerank_keys;
-      for (const auto& c : cand_utf8) {
-        zhiyi_id.push_back('\t');
-        zhiyi_id.append(c);
-      }
+      std::vector<std::string> eligible_cands;
+      eligible_cands.reserve(eligible.size());
+      for (size_t idx : eligible)
+        eligible_cands.push_back(cand_utf8[idx]);
 
-      std::vector<double> zhiyi_scores;
-      if (m_p2c.ZhiyiResult(ipc_id, zhiyi_id, &zhiyi_scores)) {
-        {
-          std::lock_guard<std::mutex> lock(m_p2c_mutex);
-          m_p2c_sessions[ipc_id].zhiyi_pending = false;
+      std::vector<double> combined(eligible.size(), 0.0);
+      bool have_scores = false;
+
+      if (want_zhiyi) {
+        std::string zhiyi_id = effective_context + "\n" + parsed.keys;
+        for (const auto& c : eligible_cands) {
+          zhiyi_id.push_back('\t');
+          zhiyi_id.append(c);
         }
-        if (zhiyi_scores.size() == top_k) {
+
+        std::vector<double> zhiyi_scores;
+        if (m_p2c.ZhiyiResult(ipc_id, zhiyi_id, &zhiyi_scores)) {
+          {
+            std::lock_guard<std::mutex> lock(m_p2c_mutex);
+            m_p2c_sessions[ipc_id].zhiyi_pending = false;
+          }
+          const bool has_zhiyi = zhiyi_scores.size() == eligible_cands.size();
           std::vector<double> tri_scores;
           const bool has_tri =
               want_trigram && !effective_context.empty() &&
-              m_p2c.ScoreTrigram(effective_context, cand_utf8, &tri_scores) &&
-              tri_scores.size() == top_k;
-          for (size_t i = 0; i < top_k; ++i) {
-            combined[i] = m_zhiyi_weight * zhiyi_scores[i] +
-                          (has_tri ? m_trigram_weight * tri_scores[i] : 0.0) +
-                          CHINESE_RANK_LOG_PROB[i];
-          }
-          have_scores = true;
-        } else if (want_trigram && !effective_context.empty()) {
-          std::vector<double> tri_scores;
-          if (m_p2c.ScoreTrigram(effective_context, cand_utf8, &tri_scores) &&
-              tri_scores.size() == top_k) {
-            for (size_t i = 0; i < top_k; ++i) {
-              combined[i] =
-                  m_trigram_weight * tri_scores[i] + CHINESE_RANK_LOG_PROB[i];
+              m_p2c.ScoreTrigram(effective_context, eligible_cands, &tri_scores) &&
+              tri_scores.size() == eligible_cands.size();
+          if (has_zhiyi) {
+            const double lm_prior_scale =
+                parsed.syllables.size() >= 3 ? 0.5 : 1.0;
+            for (size_t k = 0; k < eligible.size(); ++k) {
+              const size_t orig_rank = eligible[k];
+              combined[k] =
+                  m_zhiyi_weight * zhiyi_scores[k] +
+                  lm_prior_scale *
+                      ((has_tri ? m_trigram_weight * tri_scores[k] : 0.0) +
+                       CHINESE_RANK_LOG_PROB[orig_rank]);
+            }
+            have_scores = true;
+          } else if (has_tri) {
+            for (size_t k = 0; k < eligible.size(); ++k) {
+              const size_t orig_rank = eligible[k];
+              combined[k] = m_trigram_weight * tri_scores[k] +
+                            CHINESE_RANK_LOG_PROB[orig_rank];
             }
             have_scores = true;
           }
-        }
-      } else {
-        std::vector<std::string> syllables_utf8;
-        syllables_utf8.reserve(top_k);
-        auto join_syls = [&](size_t count) {
-          std::string out;
-          for (size_t j = 0; j < count; ++j) {
+        } else {
+          std::string joined_syls;
+          for (size_t j = 0; j < parsed.syllables.size(); ++j) {
             if (j > 0)
-              out.push_back(',');
-            out.append(syllable_tokens[j]);
+              joined_syls.push_back(',');
+            joined_syls.append(parsed.syllables[j]);
           }
-          return out;
-        };
-        for (size_t i = 0; i < top_k; ++i) {
-          size_t cp = CountUtf8Codepoints(cand_utf8[i]);
-          if (cp > 0 && cp <= syllable_tokens.size())
-            syllables_utf8.push_back(join_syls(cp));
-          else if (!syllable_tokens.empty())
-            syllables_utf8.push_back(join_syls(syllable_tokens.size()));
-          else
-            syllables_utf8.emplace_back();
-        }
+          std::vector<std::string> syllables_utf8(eligible_cands.size(),
+                                                  joined_syls);
 
-        bool should_request = false;
-        {
+          bool should_request = false;
+          {
+            std::lock_guard<std::mutex> lock(m_p2c_mutex);
+            auto& session = m_p2c_sessions[ipc_id];
+            if (session.zhiyi_identity != zhiyi_id || !session.zhiyi_pending) {
+              session.zhiyi_identity = zhiyi_id;
+              session.zhiyi_pending = true;
+              should_request = true;
+            }
+          }
+          if (should_request) {
+            m_p2c.RequestZhiyi(ipc_id, zhiyi_id, effective_context, parsed.keys,
+                               eligible_cands, syllables_utf8);
+          }
+        }
+      } else if (want_trigram && !effective_context.empty()) {
+        std::vector<double> tri_scores;
+        if (m_p2c.ScoreTrigram(effective_context, eligible_cands, &tri_scores) &&
+            tri_scores.size() == eligible_cands.size()) {
+          for (size_t k = 0; k < eligible.size(); ++k) {
+            const size_t orig_rank = eligible[k];
+            combined[k] = m_trigram_weight * tri_scores[k] +
+                          CHINESE_RANK_LOG_PROB[orig_rank];
+          }
+          have_scores = true;
+        }
+      }
+
+      if (have_scores) {
+        std::vector<size_t> eligible_order(eligible.size());
+        for (size_t k = 0; k < eligible.size(); ++k)
+          eligible_order[k] = k;
+        std::stable_sort(eligible_order.begin(), eligible_order.end(),
+                         [&](size_t a, size_t b) {
+                           return combined[a] > combined[b];
+                         });
+        std::vector<size_t> order(n_cands);
+        for (size_t i = 0; i < n_cands; ++i)
+          order[i] = i;
+        for (size_t k = 0; k < eligible.size(); ++k)
+          order[eligible[k]] = eligible[eligible_order[k]];
+
+        bool changed = false;
+        for (size_t i = 0; i < top_k; ++i) {
+          if (order[i] != i) {
+            changed = true;
+            break;
+          }
+        }
+        if (changed) {
+          std::vector<Text> new_candies(n_cands);
+          std::vector<Text> new_comments(n_cands);
+          std::vector<Text> new_labels(n_cands);
+          visual_to_librime.resize(n_cands);
+          for (size_t i = 0; i < n_cands; ++i) {
+            size_t src = order[i];
+            new_candies[i] = std::move(cinfo.candies[src]);
+            if (src < cinfo.comments.size())
+              new_comments[i] = std::move(cinfo.comments[src]);
+            if (src < cinfo.labels.size())
+              new_labels[i] = std::move(cinfo.labels[src]);
+            visual_to_librime[i] = static_cast<int>(src);
+          }
+          cinfo.candies = std::move(new_candies);
+          cinfo.comments = std::move(new_comments);
+          cinfo.labels = std::move(new_labels);
+          RenumberNumericLabels(cinfo.labels);
+
           std::lock_guard<std::mutex> lock(m_p2c_mutex);
           auto& session = m_p2c_sessions[ipc_id];
-          if (session.zhiyi_identity != zhiyi_id || !session.zhiyi_pending) {
-            session.zhiyi_identity = zhiyi_id;
-            session.zhiyi_pending = true;
-            should_request = true;
-          }
+          if (!session.active)
+            session.highlight = 0;
+          session.active = true;
+          session.visible_count = static_cast<int>(cinfo.candies.size());
+          session.visual_to_librime = visual_to_librime;
+          if (session.highlight >= session.visible_count)
+            session.highlight = 0;
+          cinfo.highlighted = session.highlight;
         }
-        if (should_request) {
-          m_p2c.RequestZhiyi(ipc_id, zhiyi_id, effective_context, rerank_keys,
-                             cand_utf8, syllables_utf8);
-        }
-      }
-    } else if (want_trigram && !effective_context.empty()) {
-      std::vector<double> tri_scores;
-      if (m_p2c.ScoreTrigram(effective_context, cand_utf8, &tri_scores) &&
-          tri_scores.size() == top_k) {
-        for (size_t i = 0; i < top_k; ++i) {
-          combined[i] =
-              m_trigram_weight * tri_scores[i] + CHINESE_RANK_LOG_PROB[i];
-        }
-        have_scores = true;
-      }
-    }
-
-    if (have_scores) {
-      std::vector<size_t> order(n_cands);
-      for (size_t i = 0; i < n_cands; ++i)
-        order[i] = i;
-      std::stable_sort(order.begin(), order.begin() + top_k,
-                       [&](size_t a, size_t b) {
-                         return combined[a] > combined[b];
-                       });
-      bool changed = false;
-      for (size_t i = 0; i < top_k; ++i) {
-        if (order[i] != i) {
-          changed = true;
-          break;
-        }
-      }
-      if (changed) {
-        std::vector<Text> new_candies(n_cands);
-        std::vector<Text> new_comments(n_cands);
-        std::vector<Text> new_labels(n_cands);
-        visual_to_librime.resize(n_cands);
-        for (size_t i = 0; i < n_cands; ++i) {
-          size_t src = order[i];
-          new_candies[i] = std::move(cinfo.candies[src]);
-          if (src < cinfo.comments.size())
-            new_comments[i] = std::move(cinfo.comments[src]);
-          if (src < cinfo.labels.size())
-            new_labels[i] = std::move(cinfo.labels[src]);
-          visual_to_librime[i] = static_cast<int>(src);
-        }
-        cinfo.candies = std::move(new_candies);
-        cinfo.comments = std::move(new_comments);
-        cinfo.labels = std::move(new_labels);
-        RenumberNumericLabels(cinfo.labels);
-
-        std::lock_guard<std::mutex> lock(m_p2c_mutex);
-        auto& session = m_p2c_sessions[ipc_id];
-        if (!session.active)
-          session.highlight = 0;
-        session.active = true;
-        session.visible_count = static_cast<int>(cinfo.candies.size());
-        session.visual_to_librime = visual_to_librime;
-        if (session.highlight >= session.visible_count)
-          session.highlight = 0;
-        cinfo.highlighted = session.highlight;
       }
     }
   }

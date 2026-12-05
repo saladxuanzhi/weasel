@@ -494,9 +494,9 @@ pub unsafe extern "C" fn zhiyi_score_candidates(
     };
 
     let scorer = &(*handle).0;
-    let letter_fallback = scorer.letter_units(keys_str);
 
-    // 解析每个候选的音节序列；同一组 typed 合并一次前向。
+    // 解析每个候选的音节序列；提供了 syllables_csv 时必须严格对齐并保持全批次同 typed，
+    // 绝不静默回退到英文 letter_units，也不允许不同 typed 拆批横向比较原始 logits。
     let mut per_item_typed: Vec<Vec<u32>> = Vec::with_capacity(n);
     for i in 0..n {
         let csv = if syllables_csv.is_null() {
@@ -508,66 +508,46 @@ pub unsafe extern "C" fn zhiyi_score_candidates(
                 Err(()) => return -1,
             }
         };
-        if csv.is_empty() {
-            per_item_typed.push(letter_fallback.clone());
-        } else {
+        if !syllables_csv.is_null() && !csv.is_empty() {
             let syls: Vec<String> = csv
                 .split(',')
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
                 .collect();
-            let aligned = if syls.is_empty() {
-                letter_fallback.clone()
-            } else {
-                scorer
-                    .align(keys_str, &syls)
-                    .unwrap_or_else(|| letter_fallback.clone())
+            let Some(aligned) = (!syls.is_empty())
+                .then(|| scorer.align_tokens(keys_str, &syls))
+                .flatten()
+            else {
+                set_error("zhiyi_score_candidates: 音节与输入键无法对齐");
+                return -1;
             };
             per_item_typed.push(aligned);
+        } else {
+            per_item_typed.push(scorer.letter_units(keys_str));
         }
+    }
+
+    if !per_item_typed.windows(2).all(|w| w[0] == w[1]) {
+        set_error("zhiyi_score_candidates: 候选音节单元不一致");
+        return -1;
     }
 
     let out_slice = std::slice::from_raw_parts_mut(out_scores, n);
-    // 常见情况：所有候选共用同一组 typed（例如全走 letter_units 或共享同一组 syllables_csv），一次前向完成。
-    if per_item_typed.windows(2).all(|w| w[0] == w[1]) {
-        match scorer.score(context, &per_item_typed[0], &cand_refs) {
-            Ok(scores) => {
-                for (dst, src) in out_slice.iter_mut().zip(scores) {
-                    *dst = f64::from(src);
-                }
-                return 0;
+    match scorer.score(context, &per_item_typed[0], &cand_refs) {
+        Ok(logits) => {
+            let max = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max) as f64;
+            let sum: f64 = logits.iter().map(|&l| (f64::from(l) - max).exp()).sum();
+            let log_sum = sum.ln();
+            for (dst, src) in out_slice.iter_mut().zip(logits) {
+                *dst = f64::from(src) - max - log_sum;
             }
-            Err(e) => {
-                set_error(format!("zhiyi_score_candidates({keys_str}): {e}"));
-                return -1;
-            }
+            0
+        }
+        Err(e) => {
+            set_error(format!("zhiyi_score_candidates({keys_str}): {e}"));
+            -1
         }
     }
-
-    // 不同候选对齐结果不同：按 typed 分组打分再回填原位置。
-    let mut groups: Vec<(Vec<u32>, Vec<usize>)> = Vec::new();
-    for (idx, typed) in per_item_typed.into_iter().enumerate() {
-        if let Some((_, indices)) = groups.iter_mut().find(|(t, _)| *t == typed) {
-            indices.push(idx);
-        } else {
-            groups.push((typed, vec![idx]));
-        }
-    }
-    for (typed, indices) in groups {
-        let group_cands: Vec<&str> = indices.iter().map(|&i| cand_refs[i]).collect();
-        match scorer.score(context, &typed, &group_cands) {
-            Ok(scores) => {
-                for (idx, score) in indices.into_iter().zip(scores) {
-                    out_slice[idx] = f64::from(score);
-                }
-            }
-            Err(e) => {
-                set_error(format!("zhiyi_score_candidates({keys_str}): {e}"));
-                return -1;
-            }
-        }
-    }
-    0
 }
 
 unsafe fn parse_c_str<'a>(ptr: *const c_char, ctx: &str) -> Result<&'a str, ()> {

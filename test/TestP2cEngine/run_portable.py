@@ -38,6 +38,7 @@ test = r'''
 #include "P2cCandidateIndex.h"
 #include "P2cChoiceMemory.h"
 #include "P2cComposition.h"
+#include "RerankFilter.h"
 #include <atomic>
 #include <cassert>
 #include <chrono>
@@ -358,6 +359,48 @@ int main(int argc, char** argv) {
     weasel::P2cChoiceMemory after_clear;
     assert(after_clear.Load(tsv_path.string()));
     assert(after_clear.size() == 0);
+  }
+
+  // RerankFilter: reject short partial-span overtaking and English/non-Chinese inputs.
+  {
+    weasel::RerankPreedit rp;
+    assert(weasel::ParseRerankPreedit("wu xin guan shang", &rp));
+    assert(rp.keys == "wuxinguanshang" && rp.syllables.size() == 4);
+
+    assert(weasel::ParseRerankPreedit("xi'an\xe2\x80\xb8", &rp));
+    assert(rp.keys == "xian" && rp.syllables.size() == 2);
+
+    assert(!weasel::ParseRerankPreedit("", &rp));
+    assert(!weasel::ParseRerankPreedit("GitHub", &rp));
+    assert(!weasel::ParseRerankPreedit("v1", &rp));
+    assert(!weasel::ParseRerankPreedit("python3", &rp));
+    assert(!weasel::ParseRerankPreedit("foo_bar", &rp));
+    assert(!weasel::ParseRerankPreedit("configuration", &rp));
+
+    // Only one 4-char full-span candidate -> returns empty (2-char "无心" never overtakes).
+    assert(weasel::SelectRerankCandidates(
+               {"无心观赏", "无心", "无信", "误信"}, 4)
+               .empty());
+
+    // Mixed candidates: only full-span pure Chinese indices {0, 2} participate.
+    auto sel = weasel::SelectRerankCandidates(
+        {"中国", "zhongguo", "忠国", "中", "钟"}, 2);
+    assert(sel == (std::vector<size_t>{0, 2}));
+
+    // Single-syllable pure Chinese candidates.
+    auto sel1 = weasel::SelectRerankCandidates(
+        {"去", "区", "取", "曲"}, 1);
+    assert(sel1 == (std::vector<size_t>{0, 1, 2, 3}));
+
+    // English top candidate -> skip rerank completely.
+    assert(weasel::SelectRerankCandidates(
+               {"hello", "喝了", "河洛"}, 1)
+               .empty());
+
+    // Emoji filtered out from pure Chinese selection.
+    auto sel_emoji = weasel::SelectRerankCandidates(
+        {"今天", "今日", "\xf0\x9f\x98\x84"}, 2);
+    assert(sel_emoji == (std::vector<size_t>{0, 1}));
   }
 
   std::cout<<"P2cEngine worker: all tests passed\n";

@@ -137,6 +137,7 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   /* Language bar */
   HWND _GetFocusedContextWindow();
   void _HandleLangBarMenuSelect(UINT wID);
+  bool _IsRerankEnabled();
 
   /* IPC */
   bool _EnsureServerConnected();

@@ -139,4 +139,31 @@ impl ChoiceScorer {
         }
         rest.is_empty().then_some(out)
     }
+
+    /// 对齐切分后的音节 token：先尝试 `align`（兼容词库完整读音与前缀敲击），
+    /// 若失败再在各 token 拼接精确等于 `keys` 时逐段查找 `f:` 或 `p:` 单元（兼容简拼 preedit 如 `z,g`），
+    /// 仍无法匹配（如拼写纠错 `shagn` 或跨度不全 `wu,xin`）返回 `None`。
+    pub fn align_tokens(&self, keys: &str, tokens: &[String]) -> Option<Vec<u32>> {
+        if let Some(units) = self.align(keys, tokens) {
+            return Some(units);
+        }
+        if tokens.is_empty() || tokens.iter().map(String::len).sum::<usize>() != keys.len() {
+            return None;
+        }
+        let mut offset = 0usize;
+        let mut out = Vec::with_capacity(tokens.len());
+        for token in tokens {
+            let end = offset + token.len();
+            if keys.get(offset..end) != Some(token.as_str()) {
+                return None;
+            }
+            offset = end;
+            let unit = self
+                .units
+                .get(&format!("f:{token}"))
+                .or_else(|| self.units.get(&format!("p:{token}")))?;
+            out.push(*unit);
+        }
+        Some(out)
+    }
 }

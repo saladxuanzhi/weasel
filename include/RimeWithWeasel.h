@@ -6,6 +6,7 @@
 #include <map>
 #include <string>
 #include <mutex>
+#include <atomic>
 
 #include <rime_api.h>
 
@@ -73,6 +74,8 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   virtual void SetUIRefreshCallback(std::function<void()> callback);
   virtual void FetchContext(WeaselSessionId ipc_id, EatLine eat);
   virtual void UpdateSurroundingText(LPWSTR buffer, WeaselSessionId ipc_id);
+  bool IsRerankEnabled() const override { return m_rerank_enabled.load(); }
+  bool ToggleRerankEnabled();
 
   void OnUpdateUI(std::function<void()> const& cb);
   // 异步模型结果就绪后，由服务端消息线程调用，重画当前会话的候选窗口。
@@ -190,6 +193,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   double m_trigram_weight = 0.6;
   bool m_zhiyi_enabled = true;
   double m_zhiyi_weight = 1.0;
+  std::atomic<bool> m_rerank_enabled{true};
   unsigned long long m_p2c_commit_seq = 0;
   std::wstring m_p2c_marker = L"✦";
   std::string m_p2c_marker_position = "prefix";

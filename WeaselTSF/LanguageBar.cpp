@@ -49,6 +49,21 @@ static bool open(const std::wstring& path) {
                                   SW_SHOWNORMAL) > 32;
 }
 
+static void UpdateRerankMenuItem(HMENU hMenu, LANGID langid, bool enabled) {
+  if (!hMenu)
+    return;
+  const wchar_t* label = nullptr;
+  if (langid == TEXTSERVICE_LANGID_HANS) {
+    label = enabled ? L"关闭重排模型 (&M)" : L"开启重排模型 (&M)";
+  } else if (langid == TEXTSERVICE_LANGID_HANT) {
+    label = enabled ? L"關閉重排模型 (&M)" : L"開啟重排模型 (&M)";
+  } else {
+    label = enabled ? L"Disable rerank model (&M)" : L"Enable rerank model (&M)";
+  }
+  ::ModifyMenuW(hMenu, ID_WEASELTRAY_TOGGLE_RERANK, MF_BYCOMMAND | MF_STRING,
+                ID_WEASELTRAY_TOGGLE_RERANK, label);
+}
+
 CLangBarItemButton::CLangBarItemButton(com_ptr<WeaselTSF> pTextService,
                                        REFGUID guid,
                                        weasel::UIStyle& style)
@@ -172,6 +187,7 @@ STDMETHODIMP CLangBarItemButton::OnClick(TfLBIClick click,
         menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP));
       }
       HMENU popupMenu = GetSubMenu(menu, 0);
+      UpdateRerankMenuItem(popupMenu, langid, _pTextService->_IsRerankEnabled());
       UINT wID = TrackPopupMenuEx(
           popupMenu, TPM_NONOTIFY | TPM_RETURNCMD | TPM_HORPOSANIMATION, pt.x,
           pt.y, hwnd, NULL);
@@ -185,6 +201,8 @@ STDMETHODIMP CLangBarItemButton::OnClick(TfLBIClick click,
 STDMETHODIMP CLangBarItemButton::InitMenu(ITfMenu* pMenu) {
   HMENU menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP));
   HMENU popupMenu = GetSubMenu(menu, 0);
+  UpdateRerankMenuItem(popupMenu, get_language_id(),
+                       _pTextService->_IsRerankEnabled());
   HMENU2ITfMenu(popupMenu, pMenu);
   DestroyMenu(menu);
   return S_OK;
@@ -292,6 +310,10 @@ std::wstring WeaselTSF::_GetRootDir() {
   return dir;
 }
 
+bool WeaselTSF::_IsRerankEnabled() {
+  return _EnsureServerConnected() && m_client.IsRerankEnabled();
+}
+
 void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
   std::wstring dir{};
   switch (wID) {
@@ -331,6 +353,10 @@ void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
       break;
     case ID_WEASELTRAY_FORUM:
       open(L"https://rime.im/discuss/");
+      break;
+    case ID_WEASELTRAY_TOGGLE_RERANK:
+      if (_EnsureServerConnected())
+        m_client.TrayCommand(wID);
       break;
     default:
       m_client.TrayCommand(wID);

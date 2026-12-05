@@ -79,6 +79,7 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
   DWORD OnUpdateSurroundingText(WEASEL_IPC_COMMAND uMsg,
                                 DWORD wParam,
                                 DWORD lParam);
+  DWORD OnQueryRerank(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
 
  public:
   ServerImpl();

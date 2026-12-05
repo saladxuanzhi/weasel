@@ -328,6 +328,7 @@ mod tests {
         units.insert("f:zhong".to_owned(), 1);
         units.insert("p:g".to_owned(), 2);
         units.insert("f:guo".to_owned(), 3);
+        units.insert("p:z".to_owned(), 4);
         let mut chars = HashMap::new();
         chars.insert('中', 0);
         chars.insert('钟', 1);
@@ -423,7 +424,24 @@ mod tests {
             legacy.align("zhongguox", &["zhong".to_owned(), "guo".to_owned()]),
             None
         );
-        assert_eq!(legacy.letter_units("Ab"), vec![3, 4]);
+        assert_eq!(
+            legacy.align_tokens("zhongguo", &["zhong".to_owned(), "guo".to_owned()]),
+            Some(vec![1, 3])
+        );
+        assert_eq!(
+            legacy.align_tokens("zg", &["z".to_owned(), "g".to_owned()]),
+            Some(vec![4, 2])
+        );
+        // typo and partial span must be rejected rather than falling back to letter_units
+        assert_eq!(
+            legacy.align_tokens("wuxinguanshagn", &["wu".to_owned(), "xin".to_owned(), "guan".to_owned(), "shagn".to_owned()]),
+            None
+        );
+        assert_eq!(
+            legacy.align_tokens("zhongguo", &["zhong".to_owned()]),
+            None
+        );
+        assert_eq!(legacy.letter_units("Ab"), vec![4, 5]);
 
         let typed = legacy.align("zhongg", &["zhong".to_owned(), "guo".to_owned()]).unwrap();
         let seq = legacy.sequence("今天", &typed, &["今天", "ab"]).unwrap();

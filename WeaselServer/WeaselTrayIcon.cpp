@@ -17,7 +17,22 @@ WeaselTrayIcon::WeaselTrayIcon(weasel::UI& ui)
       m_schema_ascii_icon(),
       m_disabled(false) {}
 
-void WeaselTrayIcon::CustomizeMenu(HMENU hMenu) {}
+void WeaselTrayIcon::CustomizeMenu(HMENU hMenu) {
+  if (!hMenu)
+    return;
+  const bool enabled = m_is_rerank_enabled ? m_is_rerank_enabled() : false;
+  const LANGID langid = GetThreadUILanguage();
+  const wchar_t* label = nullptr;
+  if (langid == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED)) {
+    label = enabled ? L"关闭重排模型 (&M)" : L"开启重排模型 (&M)";
+  } else if (langid == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL)) {
+    label = enabled ? L"關閉重排模型 (&M)" : L"開啟重排模型 (&M)";
+  } else {
+    label = enabled ? L"Disable rerank model (&M)" : L"Enable rerank model (&M)";
+  }
+  ::ModifyMenuW(hMenu, ID_WEASELTRAY_TOGGLE_RERANK, MF_BYCOMMAND | MF_STRING,
+                ID_WEASELTRAY_TOGGLE_RERANK, label);
+}
 
 BOOL WeaselTrayIcon::Create(HWND hTargetWnd) {
   HMODULE hModule = GetModuleHandle(NULL);

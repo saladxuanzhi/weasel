@@ -25,6 +25,7 @@ class ClientImpl {
   bool ChangePage(bool backward);
   bool FetchContext();
   void UpdateSurroundingText(std::wstring const& text);
+  bool IsRerankEnabled();
   void UpdateInputPosition(RECT const& rc);
   void FocusIn();
   void FocusOut();

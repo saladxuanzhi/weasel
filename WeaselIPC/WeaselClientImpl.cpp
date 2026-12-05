@@ -126,6 +126,12 @@ void ClientImpl::UpdateSurroundingText(std::wstring const& text) {
   _SendMessage(WEASEL_IPC_UPDATE_SURROUNDING_TEXT, 0, session_id);
 }
 
+bool ClientImpl::IsRerankEnabled() {
+  if (!_Connected())
+    return false;
+  return _SendMessage(WEASEL_IPC_QUERY_RERANK, 0, session_id) != 0;
+}
+
 bool ClientImpl::ChangePage(bool backward) {
   if (!_Active())
     return false;
@@ -280,6 +286,10 @@ bool Client::FetchContext() {
 
 void Client::UpdateSurroundingText(std::wstring const& text) {
   m_pImpl->UpdateSurroundingText(text);
+}
+
+bool Client::IsRerankEnabled() {
+  return m_pImpl->IsRerankEnabled();
 }
 
 void Client::UpdateInputPosition(RECT const& rc) {

@@ -8,6 +8,8 @@ WeaselServerApp::WeaselServerApp()
   // m_handler.reset(new RimeWithWeaselHandler(&m_ui));
   LOG(INFO) << "WeaselServerApp constructed";
   m_server.SetRequestHandler(m_handler.get());
+  tray_icon.SetRerankEnabledCallback(
+      [this]() { return m_handler->IsRerankEnabled(); });
   SetupMenuHandlers();
 }
 
@@ -98,4 +100,7 @@ void WeaselServerApp::SetupMenuHandlers() {
                           std::bind(explore, WeaselUserDataPath()));
   m_server.AddMenuHandler(ID_WEASELTRAY_LOGDIR,
                           std::bind(explore, WeaselLogPath()));
+  m_server.AddMenuHandler(ID_WEASELTRAY_TOGGLE_RERANK, [this] {
+    return m_handler->ToggleRerankEnabled();
+  });
 }

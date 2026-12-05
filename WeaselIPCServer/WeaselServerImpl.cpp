@@ -423,6 +423,7 @@ void ServerImpl::HandlePipeMessage(PipeMessage pipe_msg, _Resp resp) {
   PIPE_MSG_HANDLE(WEASEL_IPC_TRAY_COMMAND, OnCommand);
   PIPE_MSG_HANDLE(WEASEL_IPC_FETCH_CONTEXT, OnFetchContext);
   PIPE_MSG_HANDLE(WEASEL_IPC_UPDATE_SURROUNDING_TEXT, OnUpdateSurroundingText);
+  PIPE_MSG_HANDLE(WEASEL_IPC_QUERY_RERANK, OnQueryRerank);
   END_MAP_PIPE_MSG_HANDLE(result);
 
   resp(result);
@@ -515,6 +516,14 @@ DWORD ServerImpl::OnUpdateSurroundingText(WEASEL_IPC_COMMAND uMsg,
   m_pRequestHandler->UpdateSurroundingText(
       reinterpret_cast<LPWSTR>(channel->ReceiveBuffer()), lParam);
   return 0;
+}
+
+DWORD ServerImpl::OnQueryRerank(WEASEL_IPC_COMMAND uMsg,
+                                DWORD wParam,
+                                DWORD lParam) {
+  if (!m_pRequestHandler)
+    return 0;
+  return m_pRequestHandler->IsRerankEnabled() ? 1 : 0;
 }
 
 void Server::SetTrayRefreshCallback(std::function<void()> callback) {
