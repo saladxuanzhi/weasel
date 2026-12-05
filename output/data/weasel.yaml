@@ -22,6 +22,8 @@ p2c:
   enabled: true
   # 保留词库首选；true 则生成结果优先
   prefer_generated: false
+  # ✦ 生成候选显示在第几位（从 1 开始）；未设置时按 prefer_generated（默认第 2 位）
+  # position: 2
   # 显示 Rime、通变生成、通变同文的来源标记
   show_source: false
   # 生成项显示四角星；position 可选 prefix / comment / none

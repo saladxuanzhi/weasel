@@ -187,6 +187,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   std::function<void()> m_ui_refresh;
   bool m_p2c_enabled = false;
   bool m_p2c_prefer_generated = false;
+  int m_p2c_position = 0;
   bool m_p2c_show_source = false;
   bool m_p2c_learn_choices = true;
   bool m_trigram_enabled = true;

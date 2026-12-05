@@ -2,6 +2,8 @@ patch:
   p2c/enabled: true
   # 保留词库首选，生成句放第二项；true 则生成优先
   p2c/prefer_generated: false
+  # ✦ 生成候选显示在第几位（从 1 开始）；未设置时按 prefer_generated（默认第 2 位）
+  # p2c/position: 2
   # 星标仅用于显示，不会随候选文字上屏
   p2c/marker: "✦"
   p2c/marker_position: prefix  # prefix / comment / none

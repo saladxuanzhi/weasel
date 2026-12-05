@@ -167,13 +167,6 @@ jobs:
             .\xbuild.bat arm64 installer
           }
 
-      - name: Compress Debug Symbols
-        if: matrix.variant == 'msbuild'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          output\7z.exe a -t7z "./output/archives/debug_symbols.7z" "output/*.pdb" -r
-
       - name: Package Rime configuration
         if: matrix.variant == 'msbuild'
         shell: pwsh
@@ -187,7 +180,6 @@ jobs:
           if-no-files-found: error
           path: |
             .\output\archives\weasel*.exe
-            .\output\archives\debug_symbols.7z
             .\output\archives\p2c-rime-config.zip
 
       # Release-only steps (run on tags or master)
@@ -206,7 +198,6 @@ jobs:
           title: "Nightly Build"
           files: |
             ./output/archives/weasel*.exe
-            ./output/archives/debug_symbols.7z
 
       # master 更新预发布版本；其他分支只提供 Actions 产物。
       - name: Publish test build
@@ -227,5 +218,4 @@ jobs:
           draft: true
           files: |
             ./output/archives/weasel*.exe
-            ./output/archives/debug_symbols.7z
           body_path: ${{ github.workspace }}/RELEASE_CHANGELOG.md

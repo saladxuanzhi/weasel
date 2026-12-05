@@ -1640,6 +1640,12 @@ void RimeWithWeaselHandler::_LoadP2cSettings(RimeConfig* config) {
   if (config)
     rime_api->config_get_bool(config, "p2c/prefer_generated", &prefer_generated);
   m_p2c_prefer_generated = !!prefer_generated;
+  m_p2c_position = 0;
+  int position = 0;
+  if (config && rime_api->config_get_int(config, "p2c/position", &position) &&
+      position > 0) {
+    m_p2c_position = position;
+  }
   Bool show_source = False;
   if (config)
     rime_api->config_get_bool(config, "p2c/show_source", &show_source);
@@ -2378,9 +2384,10 @@ void RimeWithWeaselHandler::_P2cInject(WeaselSessionId ipc_id,
   Text label;
   label.str = L"1";
 
-  // 默认保留已显示的词库首选，模型只补充第二项。
-  const int generated_index =
-      (m_p2c_prefer_generated || learned_count >= 2) ? 0 : 1;
+  // 默认保留已显示的词库首选，模型只补充第二项；配置了 p2c/position 时按其 1-based 位次。
+  const int generated_index = weasel::P2cGeneratedIndex(
+      m_p2c_position, m_p2c_prefer_generated, learned_count,
+      static_cast<int>(cinfo.candies.size()));
   cinfo.candies.insert(cinfo.candies.begin() + generated_index, candidate);
   cinfo.comments.insert(cinfo.comments.begin() + generated_index, comment);
   cinfo.labels.insert(cinfo.labels.begin() + generated_index, label);
@@ -2436,12 +2443,10 @@ bool RimeWithWeaselHandler::_P2cSelectionKey(const weasel::KeyEvent& keyEvent,
     return false;
   }
 
-  // 这个键是不是"选第几个候选"？只看最常见的空格/回车/数字，别的键
-  // 一律交给 rime（那种情况下我们会先把注入撤掉，不会选错）。
+  // 这个键是不是"选第几个候选"？只看空格和数字键；
+  // 回车（Return / KP_Enter）必须交给 rime 原生处理（例如英文 raw input 直接上屏）。
   int visual = -1;
-  if (keyEvent.keycode == ibus::Keycode::space ||
-      keyEvent.keycode == ibus::Keycode::Return ||
-      keyEvent.keycode == ibus::Keycode::KP_Enter) {
+  if (keyEvent.keycode == ibus::Keycode::space) {
     visual = -2;  // 用当前视觉高亮
   } else if (keyEvent.keycode == '0') {
     visual = 9;

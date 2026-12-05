@@ -162,9 +162,24 @@ int main(int argc, char** argv) {
   // Opt-in generated-first view must also select the displayed item.
   assert(weasel::P2cLibrimeIndex(0,0)==-1);
   assert(weasel::P2cLibrimeIndex(1,0)==0);
-  for(int position=0;position<=1;++position)
+  // Explicit position=3 (0-based generated=2): visual 0,1 before generated, 3+ after.
+  assert(weasel::P2cLibrimeIndex(0,2)==0);
+  assert(weasel::P2cLibrimeIndex(1,2)==1);
+  assert(weasel::P2cLibrimeIndex(2,2)==-1);
+  assert(weasel::P2cLibrimeIndex(3,2)==2);
+  assert(weasel::P2cLibrimeIndex(4,2)==3);
+  for(int position=0;position<=2;++position)
     for(int visual=position+1;visual<11;++visual)
       assert(weasel::P2cLibrimeIndex(visual,position)==visual-1);
+
+  // Explicit 1-based position vs fallback prefer_generated / learned_count.
+  assert(weasel::P2cGeneratedIndex(0, false, 0, 6) == 1);
+  assert(weasel::P2cGeneratedIndex(0, true, 0, 6) == 0);
+  assert(weasel::P2cGeneratedIndex(0, false, 2, 6) == 0);
+  assert(weasel::P2cGeneratedIndex(1, false, 0, 6) == 0);
+  assert(weasel::P2cGeneratedIndex(2, true, 5, 6) == 1);
+  assert(weasel::P2cGeneratedIndex(3, false, 0, 6) == 2);
+  assert(weasel::P2cGeneratedIndex(10, false, 0, 6) == 6);
   weasel::P2cEngine engine;
   weasel::P2cEngine::Config config;
   config.dll_path=L"fake"; config.model_path=L"fake"; config.debounce_ms=1;
