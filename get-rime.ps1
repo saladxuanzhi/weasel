@@ -68,24 +68,25 @@ if (($os -ne "Windows") -and ($os -ne "macOS")) {
   SafeExit
 }
 # set patterns
+$verPat = "(?:[0-9]+(?:\.[0-9]+)+|[0-9a-fA-F]+)"
 if ($os -eq "Windows") {
   if (!$build_variant -or ($build_variant -eq "msvc")) {
     $build_variant = "msvc"
     $pattern = ""
     if ($use -eq "weasel") {
-      $pattern = "rime-[0-9a-fA-F]+-" + $os + "-" + $build_variant + "-x(64|86)\.7z"
+      $pattern = "rime-" + $verPat + "-" + $os + "-" + $build_variant + "-x(64|86)\.7z"
     } else {
-      $pattern = "rime-(deps-)?[0-9a-fA-F]+-" + $os + "-" + $build_variant + "-x(64|86)\.7z"
+      $pattern = "rime-(deps-)?" + $verPat + "-" + $os + "-" + $build_variant + "-x(64|86)\.7z"
     }
   } elseif ($build_variant -eq "mingw") {
-    $pattern = "rime-[0-9a-fA-F]+-" + $os + "-" + $build_variant + "\.tar.bz2"
+    $pattern = "rime-" + $verPat + "-" + $os + "-" + $build_variant + "\.tar\.bz2"
   } elseif ($build_variant -eq "clang") {
-    $pattern = "rime-(deps-)?[0-9a-fA-F]+-" + $os + "-" + $build_variant + "-x64\.7z"
+    $pattern = "rime-(deps-)?" + $verPat + "-" + $os + "-" + $build_variant + "-x64\.7z"
   }
   $home_dir = $env:UserProfile
 } else {
   $build_variant = "universal"
-  $pattern = "rime-(deps-)?[0-9a-fA-F]+-" + $os + "-" + $build_variant + "\.tar.bz2"
+  $pattern = "rime-(deps-)?" + $verPat + "-" + $os + "-" + $build_variant + "\.tar\.bz2"
   $home_dir = $HOME
 }
 if ($PSBoundParameters.ContainsKey("use") -and ($use -eq "weasel" -or $use -eq "dev")) {
@@ -208,9 +209,9 @@ function Is64Bit {
 }
 if ($os -eq "Windows" -and $use -eq "weasel") {
   if (Is64Bit) {
-    $pattern = "rime-[0-9a-fA-F]+-" + $os + "-" + $build_variant + "-x64\.7z"
+    $pattern = "rime-" + $verPat + "-" + $os + "-" + $build_variant + "-x64\.7z"
   } else {
-    $pattern = "rime-[0-9a-fA-F]+-" + $os + "-" + $build_variant + "-x86\.7z"
+    $pattern = "rime-" + $verPat + "-" + $os + "-" + $build_variant + "-x86\.7z"
   }
 }
 # check if file already downloaded
@@ -298,11 +299,16 @@ if ($null -ne $response.assets -and $response.assets.Count -gt 0) {
       }
     }
   }
+  if (-not $fileNames -or $fileNames.Count -eq 0) {
+    $available = ($response.assets | ForEach-Object { $_.name }) -join ", "
+    Write-Host "❌ Error: No release assets matched pattern '$pattern'. Available assets: $available"
+    SafeExit -ExitCode 1
+  }
   # $fileNames not empty, 7z available, and $extract is $true, to extract files
   if ($fileNames -and $cmdOk -and $extract) {
     $fileNames.GetEnumerator() | ForEach-Object {
       $outPath = $_ -replace "(\.7z|\.tar\.bz2)|(deps-)", ''
-      if ((-not $hash) -and $outPath -match "rime-([0-9a-fA-F]+)(.*$)") {
+      if ((-not $hash) -and $outPath -match ("rime-(" + $verPat + ")-")) {
         $hash = $matches[1]
       }
       if ($_ -match ".*\.tar\.bz2") {
@@ -323,9 +329,13 @@ if ($null -ne $response.assets -and $response.assets.Count -gt 0) {
         if (-not (Test-Path -Path $dest)) {
           New-Item -ItemType Directory -Path $dest > $null
         }
-        if (Test-Path (Join-Path -Path $src -ChildPath $subpath)) {
-          Copy-Item "$src\$subpath" $dest -ErrorAction Stop
-          Write-Host "☑  $(Split-Path $src -Leaf)\$subpath has been copied to $dest"
+        $candidate = Join-Path -Path $src -ChildPath $subpath
+        if (-not (Test-Path $candidate) -and $subpath.StartsWith("dist\")) {
+          $candidate = Join-Path -Path $src -ChildPath ($subpath -replace '^dist\\', '')
+        }
+        if (Test-Path $candidate) {
+          Copy-Item $candidate $dest -ErrorAction Stop
+          Write-Host "☑  $candidate has been copied to $dest"
         }
       }
       function KillWeaselServer {
