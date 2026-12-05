@@ -36,11 +36,14 @@ test = r'''
 #include "shim.h"
 #include "P2cEngine.h"
 #include "P2cCandidateIndex.h"
+#include "P2cChoiceMemory.h"
 #include "P2cComposition.h"
 #include <atomic>
 #include <cassert>
 #include <chrono>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <thread>
 using namespace std::chrono_literals;
@@ -75,7 +78,9 @@ template<class F> void waitFor(F predicate) {
     std::this_thread::sleep_for(1ms);
   }
 }
-int main() {
+int main(int argc, char** argv) {
+  assert(argc >= 2);
+  const std::filesystem::path temp_dir(argv[1]);
   weasel::P2cComposition snapshot;
   assert(weasel::P2cReadComposition("jintiantianqihenhao", "jin tian tian qi hen hao",
                                    0, std::string("jintiantianqihenhao").size(), &snapshot));
@@ -133,6 +138,71 @@ int main() {
   assert(engine.Result(1,"error",&texts) && texts.empty());
   engine.Stop();
   assert(!engine.available());
+
+  // Choice memory: record, reload, best selection, halving/eviction, forget, clear.
+  {
+    const std::filesystem::path tsv_path = temp_dir / "p2c_choices.tsv";
+    weasel::P2cChoiceMemory mem(3);
+    assert(!mem.Load(tsv_path.string()));
+    mem.Record("jintian", "");
+    mem.Record("jintian", std::string(129, 'x'));
+    assert(mem.size() == 0);
+
+    mem.Record("jintian", "今天");
+    mem.Record("jintian", "今天");
+    mem.Record("jintian", "锦天");
+    std::string best_text;
+    int best_count = 0;
+    assert(mem.Best("jintian", &best_text, &best_count));
+    assert(best_text == "今天" && best_count == 2);
+
+    // Reload from disk via both UTF-8 string and wide-string paths.
+    weasel::P2cChoiceMemory reloaded(3);
+    assert(reloaded.Load(tsv_path.string()));
+    assert(reloaded.Best("jintian", &best_text, &best_count));
+    assert(best_text == "今天" && best_count == 2);
+
+    weasel::P2cChoiceMemory reloaded_w(3);
+    assert(reloaded_w.Load(tsv_path.wstring()));
+    assert(reloaded_w.Best("jintian", &best_text, &best_count));
+    assert(best_text == "今天" && best_count == 2);
+
+    // Exceed max_entries=3: counts halve and <=0 entries are pruned.
+    mem.Record("mingtian", "明天");
+    assert(mem.size() == 3);
+    mem.Record("houtian", "后天");
+    // Before prune: 今天=2, 锦天=1, 明天=1, 后天=1 -> halved: 今天=1, others=0 (pruned).
+    assert(mem.size() == 1);
+    assert(mem.Best("jintian", &best_text, &best_count));
+    assert(best_text == "今天" && best_count == 1);
+    assert(!mem.Best("mingtian", &best_text, &best_count));
+    assert(!mem.Best("houtian", &best_text, &best_count));
+
+    // Forget removes the persisted entry.
+    assert(mem.Forget("jintian", "今天"));
+    assert(!mem.Forget("jintian", "今天"));
+    assert(mem.size() == 0);
+    weasel::P2cChoiceMemory after_forget(3);
+    assert(after_forget.Load(tsv_path.string()));
+    assert(!after_forget.Best("jintian", &best_text, &best_count));
+
+    // Tie-break by most recent UTC day on reload.
+    {
+      std::ofstream out(tsv_path, std::ios::binary | std::ios::trunc);
+      out << "tongyin\t旧词\t3\t19000\n"
+          << "tongyin\t新词\t3\t20000\n";
+    }
+    weasel::P2cChoiceMemory tie_mem;
+    assert(tie_mem.Load(tsv_path.string()));
+    assert(tie_mem.Best("tongyin", &best_text, &best_count));
+    assert(best_text == "新词" && best_count == 3);
+    tie_mem.Clear();
+    assert(tie_mem.size() == 0);
+    weasel::P2cChoiceMemory after_clear;
+    assert(after_clear.Load(tsv_path.string()));
+    assert(after_clear.size() == 0);
+  }
+
   std::cout<<"P2cEngine worker: all tests passed\n";
 }
 '''
@@ -145,4 +215,4 @@ with tempfile.TemporaryDirectory(prefix="weasel-worker-") as directory:
     subprocess.run(["g++", "-std=c++17", "-pthread", "-Wall", "-Wextra", "-Werror",
                     "-I", str(root / "include"), str(path / "engine.cpp"),
                     str(path / "test.cpp"), "-o", str(path / "test")], check=True)
-    subprocess.run([str(path / "test")], check=True)
+    subprocess.run([str(path / "test"), str(path)], check=True)

@@ -1,4 +1,5 @@
 #pragma once
+#include <P2cChoiceMemory.h>
 #include <P2cEngine.h>
 #include <WeaselIPC.h>
 #include <WeaselUI.h>
@@ -167,12 +168,15 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   DWORD m_pid;
 
   weasel::P2cEngine m_p2c;
+  weasel::P2cChoiceMemory m_p2c_memory;
   std::map<WeaselSessionId, P2cSession> m_p2c_sessions;
   std::mutex m_p2c_mutex;
   std::function<void()> m_ui_refresh;
   bool m_p2c_enabled = false;
   bool m_p2c_prefer_generated = false;
   bool m_p2c_show_source = false;
+  bool m_p2c_learn_choices = true;
+  unsigned long long m_p2c_commit_seq = 0;
   std::wstring m_p2c_marker = L"✦";
   std::string m_p2c_marker_position = "prefix";
 };

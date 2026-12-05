@@ -69,6 +69,19 @@ impl Q8Matrix {
         self.cols
     }
 
+    /// 把 `row` 这一行的权重还原成 f32 写进 `out`（长度 = [`Self::cols`]）。查词嵌入表用，
+    /// 每次只还原要查的那几行，不必把整张表展开。
+    pub fn row_into(&self, row: usize, out: &mut [f32]) {
+        assert_eq!(out.len(), self.cols);
+        let blocks = self.cols / BLOCK;
+        let (dequantize, _) = kernels();
+        dequantize(
+            &self.weights[row * self.cols..(row + 1) * self.cols],
+            &self.scales[row * blocks..(row + 1) * blocks],
+            out,
+        );
+    }
+
     /// `x`（行优先 `m × cols`）乘权重的转置，返回行优先的 `m × rows`。
     /// 每行权重先还原成 f32 放进一行的缓冲，`m` 行输入共用它；再按输出列分块并行，算成 `rows × m` 后转回来。
     pub fn matmul(&self, x: &[f32], m: usize) -> Vec<f32> {
@@ -242,5 +255,35 @@ mod tests {
             }
         }
         assert!(Q8Matrix::quantize(&weight, rows * 2, cols / 2).is_none());
+    }
+
+    /// `row_into` 还原的单行与原 f32 行相差在量化误差内。
+    #[test]
+    fn row_into_matches_float_row() {
+        let (rows, cols) = (8, 64);
+        let weight: Vec<f32> = (0..rows * cols)
+            .map(|i| ((i * 37 % 101) as f32 - 50.0) / 40.0)
+            .collect();
+        let q = Q8Matrix::quantize(&weight, rows, cols).unwrap();
+        let mut got = vec![0f32; cols];
+        let mut scalar = vec![0f32; cols];
+        let bound = 1.25 / 254.0 + 1e-6;
+        for row in 0..rows {
+            q.row_into(row, &mut got);
+            scalar_dequantize(
+                &q.weights[row * cols..(row + 1) * cols],
+                &q.scales[row * cols / 32..(row + 1) * cols / 32],
+                &mut scalar,
+            );
+            for (c, ((&g, &s), &orig)) in got
+                .iter()
+                .zip(&scalar)
+                .zip(&weight[row * cols..(row + 1) * cols])
+                .enumerate()
+            {
+                assert!((g - orig).abs() <= bound, "{row},{c}: {g} vs {orig}");
+                assert!((g - s).abs() < 1e-6, "{row},{c}: {g} vs {s}");
+            }
+        }
     }
 }

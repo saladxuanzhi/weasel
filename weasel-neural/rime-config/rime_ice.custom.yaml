@@ -3,5 +3,6 @@ patch:
   contextual_pair/enabled: true
   contextual_pair/timeout_seconds: 60
   contextual_pair/candidate_limit: 24
+  contextual_pair/max_entries: 20000
   # 在显式置顶前处理，让原有置顶规则继续生效。
   engine/filters/@before 4: lua_filter@*contextual_pair

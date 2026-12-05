@@ -1588,6 +1588,11 @@ void RimeWithWeaselHandler::_LoadP2cSettings(RimeConfig* config) {
   if (config)
     rime_api->config_get_bool(config, "p2c/show_source", &show_source);
   m_p2c_show_source = !!show_source;
+  Bool learn_choices = True;
+  if (config)
+    rime_api->config_get_bool(config, "p2c/learn_choices", &learn_choices);
+  m_p2c_learn_choices = !!learn_choices;
+  m_p2c_memory.Load((WeaselUserDataPath() / L"p2c_choices.tsv").wstring());
   m_p2c_marker = L"✦";
   m_p2c_marker_position = "prefix";
   if (config) {
@@ -1854,7 +1859,17 @@ void RimeWithWeaselHandler::_P2cInject(WeaselSessionId ipc_id,
   if (!m_p2c.Result(ipc_id, keys, &texts) || texts.empty())
     return;
 
-  const std::wstring& top = texts.front();
+  std::wstring top = texts.front();
+  int learned_count = 0;
+  if (m_p2c_learn_choices) {
+    std::string learned_text;
+    int count = 0;
+    if (m_p2c_memory.Best(keys, &learned_text, &count) &&
+        !learned_text.empty()) {
+      top = u8tow(learned_text);
+      learned_count = count;
+    }
+  }
   if (top.empty())
     return;
   // 词库已经给出这句了，位置照旧，不需要额外那条
@@ -1882,7 +1897,8 @@ void RimeWithWeaselHandler::_P2cInject(WeaselSessionId ipc_id,
   label.str = L"1";
 
   // 默认保留已显示的词库首选，模型只补充第二项。
-  const int generated_index = m_p2c_prefer_generated ? 0 : 1;
+  const int generated_index =
+      (m_p2c_prefer_generated || learned_count >= 2) ? 0 : 1;
   cinfo.candies.insert(cinfo.candies.begin() + generated_index, candidate);
   cinfo.comments.insert(cinfo.comments.begin() + generated_index, comment);
   cinfo.labels.insert(cinfo.labels.begin() + generated_index, label);
@@ -1965,7 +1981,7 @@ bool RimeWithWeaselHandler::_P2cSelectCandidate(size_t visual,
   if (!m_p2c_enabled)
     return false;
   std::wstring top, prefix;
-  std::string identity;
+  std::string identity, keys;
   int librime_index = -1;
   {
     std::lock_guard<std::mutex> lock(m_p2c_mutex);
@@ -1976,6 +1992,7 @@ bool RimeWithWeaselHandler::_P2cSelectCandidate(size_t visual,
     top = it->second.top_text;
     prefix = it->second.prefix;
     identity = it->second.identity;
+    keys = it->second.keys;
     librime_index = weasel::P2cLibrimeIndex(
         static_cast<int>(visual), it->second.generated_index);
   }
@@ -1992,10 +2009,17 @@ bool RimeWithWeaselHandler::_P2cSelectCandidate(size_t visual,
       _P2cClear(ipc_id);
       return false;
     }
+    const std::wstring full_commit = prefix + top;
     {
       std::lock_guard<std::mutex> lock(m_p2c_mutex);
-      m_p2c_sessions[ipc_id].commit_text = prefix + top;
+      m_p2c_sessions[ipc_id].commit_text = full_commit;
     }
+    if (m_p2c_learn_choices)
+      m_p2c_memory.Record(keys, wtou8(top));
+    rime_api->set_property(session_id, "p2c_last_commit",
+                           wtou8(full_commit).c_str());
+    rime_api->set_property(session_id, "p2c_last_commit_seq",
+                           std::to_string(++m_p2c_commit_seq).c_str());
     rime_api->clear_composition(session_id);
     _P2cClear(ipc_id);
     DLOG(INFO) << "p2c: commit " << wtou8(top);
