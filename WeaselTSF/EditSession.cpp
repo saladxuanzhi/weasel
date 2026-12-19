@@ -66,10 +66,11 @@ STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
     _UpdateUI(*context, _status);
   }
 
-  if (ok && _status.composing && parser.p2c_pending)
+  if (ok && _status.composing && (parser.p2c_pending || _surroundingChanged))
     _ScheduleP2cPoll();
   else
     _StopP2cPoll();
 
+  _surroundingChanged = false;
   return TRUE;
 }

@@ -51,6 +51,7 @@ using namespace std::chrono_literals;
 struct Candidate { char* text; double score; };
 std::atomic<int> entered{0}, notified{0};
 std::atomic<int> zhiyi_entered{0};
+std::atomic<bool> hold_generation{false};
 bool g_export_optional = true;
 bool g_fail_p2c_load = false;
 void* load(const char*) { return g_fail_p2c_load ? nullptr : reinterpret_cast<void*>(1); }
@@ -58,6 +59,7 @@ void release(void*) {}
 const char* error() { return "mock error"; }
 int convert(void*, const char* keys, int, int, Candidate** out) {
   ++entered;
+  while (hold_generation.load()) std::this_thread::sleep_for(1ms);
   std::this_thread::sleep_for(60ms);
   if(std::strcmp(keys,"empty")==0) return 0;
   if(std::strcmp(keys,"error")==0) return -1;
@@ -308,6 +310,15 @@ int main(int argc, char** argv) {
     waitFor([] { return notified == 3; });
     assert(full.ZhiyiResult(1, "id_err", &scores) && scores.empty());
 
+    // An in-flight generation must not block a short contextual request.
+    const int previous = entered.load();
+    hold_generation = true;
+    full.Request(1, "jintiantianqihenhao");
+    waitFor([&]{ return entered.load() > previous; });
+    full.RequestZhiyi(1, "single", "我们明天", "zai", {"在", "再"}, {"zai", "zai"});
+    waitFor([&]{ return full.ZhiyiResult(1, "single", &scores); });
+    assert(scores.size() == 2);
+    hold_generation = false;
     full.Stop();
     assert(!full.available() && !full.trigram_available() && !full.zhiyi_available());
   }
@@ -402,6 +413,17 @@ int main(int argc, char** argv) {
         {"中国", "zhongguo", "忠国", "中", "钟"}, 2);
     assert(sel == (std::vector<size_t>{0, 2}));
 
+    // A contextual single can overturn a modest default-rank bias.
+    assert(weasel::ContextScore(-0.87, 0, 0, 1, true, false) <
+           weasel::ContextScore(0, 1.38, 1, 1, true, false));
+    assert(weasel::RankPrior(0, 1, true, true, true) >
+           weasel::RankPrior(0, 1, true, false, true));
+    assert(weasel::RankPrior(1, 1, false, false, true) <
+           weasel::RankPrior(1, 1, true, false, true));
+    assert(weasel::VisibleOrder(4, {0, 2, 3, 12}, {3, 1, 0, 2}) ==
+           (std::vector<size_t>{12, 2, 1, 0, 3}));
+    assert(weasel::VisibleOrder(4, {0, 2, 3, 12}, {1, 3, 0, 2}) ==
+           (std::vector<size_t>{2, 1, 0, 3}));
     // Single-syllable pure Chinese candidates.
     auto sel1 = weasel::SelectRerankCandidates(
         {"去", "区", "取", "曲"}, 1);

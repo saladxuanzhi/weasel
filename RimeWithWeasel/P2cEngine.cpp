@@ -118,7 +118,7 @@ struct P2cEngine::Impl {
   ZhiyiFreeFn zhiyi_free = nullptr;
   ZhiyiScoreFn zhiyi_score_candidates = nullptr;
 
-  std::thread worker;
+  std::thread worker, zhiyi_worker;
   mutable std::mutex mutex;
   std::condition_variable cv;
   bool stopping = false;
@@ -249,6 +249,18 @@ bool P2cEngine::Start(const Config& config) {
                     std::to_wstring(::GetLastError());
     return false;
   }
+#ifdef _WIN32
+  // Rust inference uses process-wide Rayon pools. Keep thread entry points
+  // mapped across Stop/Start (redeploy), even after model handles are freed.
+  HMODULE pinned = nullptr;
+  if (!::GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                            GET_MODULE_HANDLE_EX_FLAG_PIN,
+                            reinterpret_cast<LPCWSTR>(module), &pinned)) {
+    ::FreeLibrary(module);
+    m_impl->error = L"Cannot retain neural runtime";
+    return false;
+  }
+#endif
   m_impl->module = module;
 
   auto opt_bind = [&](auto& fn, const char* name) {
@@ -318,22 +330,26 @@ bool P2cEngine::Start(const Config& config) {
     return false;
   }
 
+  m_impl->error = first_err;
   m_impl->stopping = false;
   m_impl->done_seq = m_impl->request_seq;
   m_impl->zhiyi_done_seq = m_impl->zhiyi_request_seq;
-  if (m_impl->handle || m_impl->zhiyi_handle)
-    m_impl->worker = std::thread(&P2cEngine::_Worker, this);
+  if (m_impl->handle)
+    m_impl->worker = std::thread(&P2cEngine::_Worker, this, false);
+  if (m_impl->zhiyi_handle)
+    m_impl->zhiyi_worker = std::thread(&P2cEngine::_Worker, this, true);
   return true;
 }
 
 void P2cEngine::Stop() {
-  if (m_impl->worker.joinable()) {
+  if (m_impl->worker.joinable() || m_impl->zhiyi_worker.joinable()) {
     {
       std::lock_guard<std::mutex> lock(m_impl->mutex);
       m_impl->stopping = true;
     }
     m_impl->cv.notify_all();
-    m_impl->worker.join();
+    if (m_impl->worker.joinable()) m_impl->worker.join();
+    if (m_impl->zhiyi_worker.joinable()) m_impl->zhiyi_worker.join();
   }
   {
     std::lock_guard<std::mutex> lock(m_impl->mutex);
@@ -383,7 +399,7 @@ void P2cEngine::Request(uintptr_t session_key, const std::string& keys) {
     m_impl->request_time = std::chrono::steady_clock::now();
     ++m_impl->request_seq;
   }
-  m_impl->cv.notify_one();
+  m_impl->cv.notify_all();
 }
 
 void P2cEngine::RequestZhiyi(uintptr_t session_key,
@@ -406,7 +422,7 @@ void P2cEngine::RequestZhiyi(uintptr_t session_key,
     m_impl->zhiyi_request_time = std::chrono::steady_clock::now();
     ++m_impl->zhiyi_request_seq;
   }
-  m_impl->cv.notify_one();
+  m_impl->cv.notify_all();
 }
 
 void P2cEngine::Clear(uintptr_t session_key) {
@@ -457,13 +473,13 @@ bool P2cEngine::ZhiyiResult(uintptr_t session_key,
   return true;
 }
 
-void P2cEngine::_Worker() {
+void P2cEngine::_Worker(bool run_zhiyi) {
   const int debounce =
       m_impl->config.debounce_ms > 0 ? m_impl->config.debounce_ms : 80;
   const int beam = m_impl->config.beam > 0 ? m_impl->config.beam : 5;
 
   for (;;) {
-    bool run_zhiyi = false;
+
     uintptr_t key = 0;
     std::string keys;
     unsigned long long seq = 0;
@@ -475,31 +491,20 @@ void P2cEngine::_Worker() {
 
     {
       std::unique_lock<std::mutex> lock(m_impl->mutex);
-      m_impl->cv.wait(lock, [this] {
+      m_impl->cv.wait(lock, [this, run_zhiyi] {
         return m_impl->stopping ||
-               (m_impl->handle != nullptr &&
-                m_impl->request_seq != m_impl->done_seq) ||
-               (m_impl->zhiyi_handle != nullptr &&
-                m_impl->zhiyi_request_seq != m_impl->zhiyi_done_seq);
+               (run_zhiyi ? m_impl->zhiyi_request_seq != m_impl->zhiyi_done_seq
+                          : m_impl->request_seq != m_impl->done_seq);
       });
       if (m_impl->stopping)
         return;
 
-      const bool p2c_pending =
-          m_impl->handle != nullptr && m_impl->request_seq != m_impl->done_seq;
-      const bool zhiyi_pending = m_impl->zhiyi_handle != nullptr &&
-                                 m_impl->zhiyi_request_seq != m_impl->zhiyi_done_seq;
-      if (!p2c_pending && !zhiyi_pending)
-        continue;
-
-      if (zhiyi_pending &&
-          (!p2c_pending ||
-           m_impl->zhiyi_request_time <= m_impl->request_time)) {
-        run_zhiyi = true;
+      if (run_zhiyi) {
         seq = m_impl->zhiyi_request_seq;
         key = m_impl->zhiyi_request_key;
         const auto deadline =
-            m_impl->zhiyi_request_time + std::chrono::milliseconds(debounce);
+            m_impl->zhiyi_request_time + std::chrono::milliseconds(
+                m_impl->config.zhiyi_debounce_ms);
         bool interrupted =
             m_impl->cv.wait_until(lock, deadline, [this, seq] {
               return m_impl->stopping || m_impl->zhiyi_request_seq != seq;
@@ -516,7 +521,6 @@ void P2cEngine::_Worker() {
         zhiyi_candidates = m_impl->zhiyi_request_candidates;
         zhiyi_syllables = m_impl->zhiyi_request_syllables;
       } else {
-        run_zhiyi = false;
         seq = m_impl->request_seq;
         key = m_impl->request_key;
         keys = m_impl->request_keys;

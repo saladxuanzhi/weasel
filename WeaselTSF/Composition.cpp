@@ -36,7 +36,7 @@ STDMETHODIMP CStartCompositionEditSession::DoEditSession(TfEditCookie ec) {
   std::wstring before;
   bool isPrivate = false;
   _pTextService->_ReadSurroundingText(ec, _pContext, &before, &isPrivate);
-  _pTextService->_SendSurroundingText(isPrivate ? L"" : before);
+  _pTextService->_SendSurroundingText(before, isPrivate);
 
   com_ptr<ITfContextComposition> pContextComposition;
   com_ptr<ITfComposition> pComposition;
@@ -548,29 +548,31 @@ bool WeaselTSF::_ReadSurroundingText(TfEditCookie ec,
     if (SUCCEEDED(range->GetText(ec, 0, buf, 64, &fetchedChars))) {
       if (fetchedChars > 64)
         fetchedChars = 64;
-      if (out_before)
-        out_before->assign(buf, fetchedChars);
+      if (out_before && fetchedChars) {
+        const ULONG offset = buf[0] >= 0xdc00 && buf[0] <= 0xdfff ? 1 : 0;
+        out_before->assign(buf + offset, fetchedChars - offset);
+      }
     }
   }
 
   return true;
 }
 
-void WeaselTSF::_SendSurroundingText(const std::wstring& text) {
-  if (_hasLastSurroundingText && text == _lastSurroundingText)
-    return;
+void WeaselTSF::_SendSurroundingText(const std::wstring& text, bool private_input) {
   if (!_EnsureServerConnected())
     return;
-  m_client.UpdateSurroundingText(text);
-  _lastSurroundingText = text;
+  m_client.UpdateSurroundingText(text, private_input);
+  _surroundingChanged = true;
+  // StartComposition may run asynchronously after the original key reply.
+  if (_status.composing)
+    _ScheduleP2cPoll();
   _hasLastSurroundingText = true;
 }
 
 void WeaselTSF::_ResetSurroundingText(bool notifyServer) {
-  if (notifyServer && _hasLastSurroundingText &&
-      !_lastSurroundingText.empty() && m_client.Echo()) {
+  if (notifyServer && _hasLastSurroundingText && m_client.Echo()) {
     m_client.UpdateSurroundingText(L"");
   }
-  _lastSurroundingText.clear();
   _hasLastSurroundingText = false;
+  _surroundingChanged = false;
 }

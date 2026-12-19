@@ -27,6 +27,7 @@ class P2cEngine {
     std::wstring zhiyi_model_dir;
     // 停键多久之后才推理。一次推理 20~230 ms，80 ms 已经能把连续击键合并掉。
     int debounce_ms = 80;
+    int zhiyi_debounce_ms = 8;
     int beam = 5;
     // 生成字数上限，0 表示按按键长度估算
     int max_chars = 0;
@@ -65,7 +66,7 @@ class P2cEngine {
   // 登记一次请求，keys 是不带分隔的小写全拼。
   void Request(uintptr_t session_key, const std::string& keys);
 
-  // 登记一次致一异步重排请求。
+  // 登记一次知意异步重排请求。
   void RequestZhiyi(uintptr_t session_key,
                     const std::string& identity,
                     const std::string& context_utf8,
@@ -82,7 +83,7 @@ class P2cEngine {
               const std::string& keys,
               std::vector<std::wstring>* texts) const;
 
-  // 取致一结果。只有结果确实对应当前 identity 时才返回 true。
+  // 取知意结果。只有结果确实对应当前 identity 时才返回 true。
   bool ZhiyiResult(uintptr_t session_key,
                    const std::string& identity,
                    std::vector<double>* out_scores) const;
@@ -90,7 +91,7 @@ class P2cEngine {
   void SetReadyCallback(ReadyCallback cb, void* context);
 
  private:
-  void _Worker();
+  void _Worker(bool run_zhiyi);
 
   struct Impl;
   std::unique_ptr<Impl> m_impl;

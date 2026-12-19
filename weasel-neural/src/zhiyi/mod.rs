@@ -1,10 +1,11 @@
 //! 知意输入法的选词模型（candle + safetensors 版）：给候选打分与按音节出字。
 //!
-//! 认两代模型包：1.4V2-Long-L12 与 zhen-feather（紧凑格式），按包里的 `config.json` /
+//! 支持 L12、Feather 和 Flash，按包里的 `config.json` /
 //! `unified_vocab.json` 区分。目录里需要有 `tokenizer.json`、`unified_vocab.json`、`config.json`
 //! 与 `model.safetensors`。
 
 mod bpe;
+mod cpu_fast;
 mod candle_forward;
 mod encoder;
 mod forward;
@@ -88,8 +89,17 @@ pub struct ChoiceScorer {
 }
 
 impl ChoiceScorer {
-    /// safetensors 版：加载时把线性层量化成 Q8_0。
+    /// 带记忆表的模型走 CPU int8，早期模型使用 Candle Q8_0。
     pub fn load(dir: &Path) -> Result<Self, NeuralError> {
+        let config: serde_json::Value = read_json(&dir.join("config.json"))?;
+        let flash = config["name"].as_str().is_some_and(|name|
+            name.to_ascii_lowercase().contains("flash"));
+        if flash && !config["ngram"].is_object() {
+            return Err(NeuralError::Corrupt("Flash requires ngram configuration"));
+        }
+        if !config["ngram"].is_null() {
+            return Self::with_forward(dir, Box::new(cpu_fast::CpuForward::load(dir)?));
+        }
         Self::with_forward(dir, Box::new(CandleForward::load(dir)?))
     }
 
@@ -191,7 +201,7 @@ impl ChoiceScorer {
             };
             typed.push(unit);
         }
-        let sequence = if self.format.compact {
+        let sequence = if self.format.compact || self.forward.uses_compose_prefix() {
             self.compose_sequence(context, &typed)
         } else {
             // 旧格式的选词头要至少一个候选标记，给一个空候选占位；composition 头只看拼音槽位

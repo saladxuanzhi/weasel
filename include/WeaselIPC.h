@@ -159,7 +159,7 @@ class Client {
   // 不处理按键，只让 server 把当前 context 重新发一遍
   bool FetchContext();
   // 更新光标前的上下文文本
-  void UpdateSurroundingText(std::wstring const& text);
+  void UpdateSurroundingText(std::wstring const& text, bool private_input = false);
   // 查询服务端重排模型当前是否开启
   bool IsRerankEnabled();
   // 读取server返回的数据

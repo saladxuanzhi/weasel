@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 648" width="960" height="648" role="img" aria-labelledby="title desc">
+  <title id="title">小狼毫本地输入架构</title>
+  <desc id="desc">Windows TSF 发送按键和光标前文。Rime 先显示原始候选。知意异步打分，章句提供三元分，含章独立生成长句。服务端合并当前结果并维护候选索引，前端按用户看到的顺序选词。</desc>
+  <defs>
+    <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path fill="#54728b" d="M0 0L10 5L0 10Z"/></marker>
+    <marker id="fast" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path fill="#087c70" d="M0 0L10 5L0 10Z"/></marker>
+    <style>
+      text{font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;fill:#15334c;font-size:18px;text-anchor:middle}
+      .head{font-size:25px;font-weight:700;text-anchor:start}
+      .label{font-weight:700;font-size:20px}
+      .sub{font-size:16px;fill:#425e76}
+      .green{fill:#087064}
+      .line{fill:none;stroke:#54728b;stroke-width:2;marker-end:url(#tip)}
+      .box{fill:#fff;stroke:#beccda;stroke-width:1.5}
+      .model{fill:#eff0ff;stroke:#a5abe7;stroke-width:1.5}
+    </style>
+  </defs>
+  <rect width="960" height="648" rx="20" fill="#f4f8fb"/>
+  <text x="36" y="44" class="head">小狼毫 · 本地候选处理流程</text>
+  <text x="807" y="43" class="green">即时显示</text><text x="904" y="43" class="sub">后台更新</text>
+  <path stroke="#087c70" stroke-width="3" d="M745 37h24"/><path stroke="#54728b" stroke-width="2" d="M849 37h14"/>
+  <rect class="box" x="36" y="75" width="260" height="96" rx="12"/>
+  <text class="label" x="166" y="114">Windows TSF</text><text class="sub" x="166" y="144">按键 · 光标前文 · 焦点</text>
+  <path class="line" d="M296 123H350"/>
+  <rect class="box" x="352" y="75" width="260" height="96" rx="12"/>
+  <text class="label" x="482" y="114">Weasel 服务端</text><text class="sub" x="482" y="144">会话管理 · 上下文快照</text>
+  <path class="line" d="M612 123H664"/>
+  <rect class="box" x="666" y="75" width="258" height="96" rx="12"/>
+  <text class="label" x="795" y="114">Rime 候选</text><text class="sub" x="795" y="144">方案 · 词库 · Lua 搭配偏好</text>
+  <path d="M795 171V470" fill="none" stroke="#087c70" stroke-width="3" marker-end="url(#fast)"/>
+  <text x="858" y="309" class="green">先显示</text><text x="858" y="335" class="green">原候选</text>
+  <path class="line" d="M482 171V205H173V252"/>
+  <path class="line" d="M698 171V205H482V252"/>
+  <path class="line" d="M698 205V414H327V471"/>
+  <rect class="model" x="36" y="254" width="274" height="121" rx="12"/>
+  <text class="label" x="173" y="290">知意 · 选词重排</text>
+  <text class="sub" x="173" y="322">上文 + 拼音 + 同音候选</text>
+  <text class="sub" x="173" y="350">独立线程 · 默认防抖 8 ms</text>
+  <rect class="model" x="348" y="254" width="274" height="121" rx="12"/>
+  <text class="label" x="485" y="290">含章 · 通变</text>
+  <text class="sub" x="485" y="322">连续全拼生成长句</text>
+  <text class="sub" x="485" y="350">独立线程 · 默认防抖 80 ms</text>
+  <path class="line" d="M173 375V471"/>
+  <path class="line" d="M485 375V471"/>
+  <rect class="box" x="36" y="473" width="586" height="100" rx="12"/>
+  <text class="label" x="329" y="511">服务端合并候选</text>
+  <text class="sub" x="329" y="544">章句三元分 · 原始顺序 · 丢弃旧结果 · 维护选词索引</text>
+  <path class="line" d="M622 523H664"/>
+  <rect x="666" y="473" width="258" height="100" rx="12" fill="#dbf5ec" stroke="#54ad99" stroke-width="1.5"/>
+  <text class="label green" x="795" y="511">TSF 候选窗</text>
+  <text class="sub" x="795" y="544">按显示顺序选词上屏</text>
+  <text x="480" y="617" class="sub">本地推理 · 模型不可用时保留 Rime 输入 · 手动移动高亮时锁定已显示的顺序</text>
+</svg>

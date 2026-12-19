@@ -6,6 +6,41 @@
 
 namespace weasel {
 
+// Keep the original order as a prior. A single contextual syllable needs
+// a smaller margin than a bare syllable with no preceding text.
+inline double RankPrior(size_t rank, size_t syllables, bool context,
+                        bool learned, bool neural) {
+  static constexpr double prior[] = {
+      -0.071, -3.443, -4.197, -4.944, -5.683, -6.077, -6.554, -6.611, -6.736};
+  double p = rank < 9 ? prior[rank] : prior[8] - 0.15 * (rank - 8);
+  double scale = neural && context && syllables == 1 ? 0.12
+               : neural && context && syllables == 2 ? 0.65
+               : neural && syllables >= 3 ? 0.5 : 1.0;
+  return p * scale + (rank == 0 && learned ? 1.5 : 0.0);
+}
+
+inline double ContextScore(double neural, double trigram, size_t rank,
+                           size_t syllables, bool context, bool learned) {
+  const double scale = syllables >= 3 ? 0.5 : syllables == 1 && context ? 1.5 : 1.0;
+  return neural + scale * trigram + RankPrior(rank, syllables, context, learned, true);
+}
+
+inline std::vector<size_t> VisibleOrder(size_t count,
+                                        const std::vector<size_t>& eligible,
+                                        const std::vector<size_t>& sorted) {
+  std::vector<size_t> order(count);
+  for (size_t i = 0; i < count; ++i)
+    order[i] = i;
+  size_t slot = 0;
+  for (size_t k : sorted) {
+    if (eligible[k] < count)
+      order[eligible[slot++]] = eligible[k];
+  }
+  if (!sorted.empty() && eligible[sorted.front()] >= count)
+    order.insert(order.begin(), eligible[sorted.front()]);
+  return order;
+}
+
 struct RerankPreedit {
   std::string keys;
   std::vector<std::string> syllables;

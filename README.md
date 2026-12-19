@@ -1,14 +1,23 @@
-﻿# 小狼毫 · 本地长句生成版
+﻿# 小狼毫 · 上文选词与本地长句生成
 
 [![Build](https://github.com/saladxuanzhi/weasel/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/saladxuanzhi/weasel/actions/workflows/ci.yml)
 
 基于 [Rime Weasel](https://github.com/rime/weasel) 的个人分支。
-接入青简的「含章·通变」模型，补充本地长句候选。
+接入知意选词、含章·章句三元模型和含章·通变长句生成。
 保留 Rime 的词库、方案和用户词频。
 
 [下载安装包](https://github.com/saladxuanzhi/weasel/releases/latest) · [构建记录](https://github.com/saladxuanzhi/weasel/actions) · [反馈问题](https://github.com/saladxuanzhi/weasel/issues)
 
+## 输入架构
+
+![小狼毫本地候选处理流程](docs/input-architecture.svg)
+
+Rime 先显示候选。知意和通变分别在后台计算，先完成的结果可以先显示。
+选词时按当前显示顺序映射到 Rime，手动移动高亮后锁定顺序。
+
 ## 新增功能
+
+- **懂上文的推荐**。根据光标前的文字调整同音字和词的顺序。单音节也能触发，例如输入「我们明天」后再打 `zai`。
 
 - **本地长句生成**：连续全拼可直接生成汉字句子。推理无需联网。
 - **后台推理**：停键后执行。防抖和过期请求取消，避免阻塞按键处理。
@@ -22,11 +31,44 @@
 - **可调高亮条宽度**：通过 `mark_bar_weight` 调整。保留本分支图标。
 - **DLL 随安装包提供**：自动安装匹配服务端架构的运行库，无需单独下载。
 
-模型和词库各有优势。当前不按模型分数自动抢占首选。
-模型分数与 Rime 权重不在同一尺度。
-本仓库尚未接入知意神经重排。
+## 配置上文选词
 
-## 安装
+把知意模型的 `config.json`、`unified_vocab.json`、`tokenizer.json` 和
+`model.safetensors` 放到 Rime 用户目录的 `zhiyi/` 下，文件应来自同一版本。
+可另放 `zhangju-full.qjm` 或 `zhangju-lite.qjm` 在用户目录根部。
+也可用 `zhiyi/model` 指定模型目录、`trigram/model` 指定三元文件。
+模型来源见[知意](https://github.com/dd1000001000/zhiyi_ime)和[青简](https://github.com/qingjian-team/qingjian)。
+
+将以下配置合并到 `weasel.custom.yaml` 已有的 `patch` 下，重新部署并重启服务。
+
+```yaml
+patch:
+  zhiyi/enabled: true
+  zhiyi/weight: 1.0
+  zhiyi/debounce_ms: 8
+  zhiyi/candidate_limit: 16
+  zhiyi/diagnostics: false
+  trigram/enabled: true
+  trigram/weight: 0.6
+```
+
+- 单字重排需要上文和至少两个可比较的汉字。没有上文时保留 Rime 顺序。`p2c/min_keys` 只限制通变生成。
+- `candidate_limit` 控制单字向后查找的范围，最多 32 项。设为 2 可只看当前页。后页字胜出时临时加在首位，原页候选完整保留。
+- 知意分数、章句分数、Rime 原始位置和 Lua 已学偏好共同影响顺序。若只想用上文选词，可关闭 `p2c/enabled`。
+- TSF 读取光标前最多 64 个 UTF-16 单元。空快照会清掉服务端历史回退。TSF 识别出密码或隐私输入范围后，服务端暂停模型调度，清除该会话的待处理结果。模型只在本机推理。
+- 打开 `diagnostics` 可查看上文长度、可评分候选数、返回分数个数和胜出位置。诊断项不输出输入原文。排查后建议关闭。
+- 更新推理 DLL 前请退出服务。推理线程池随服务进程存活，重新部署只重载模型。
+
+### 在 Windows 上验证
+
+1. 在记事本中粘贴「我现在」，把光标放在末尾输入 `zai`。再用「我们明天」重复，观察「在 / 再」的次序。粘贴可以检验上文是否来自文本框。
+2. 在空行输入相同拼音，再退格、移到前一行或切换窗口。空行应保留词库排序，切换后不能带入旧窗口的上文。
+3. 连打长句，分别用空格、数字、方向键和鼠标选词。确认上屏内容和屏幕显示一致，手动改变高亮后没有再次跳位。
+4. 打开诊断，对照 `eligible`、`scores` 和 `winner_index`。候选不足两项时跳过打分，单字结果超过 250 ms 会放弃本轮调序。
+
+离线回放命令见[推理组件说明](weasel-neural/README.md)。
+
+## 安装长句生成组件
 
 1. 从上方下载页获取最新安装包，并运行安装。
 2. 获取同页的 `p2c-rime-config.zip`，用于合并可选配置。

@@ -7,6 +7,7 @@
 #include <string>
 #include <mutex>
 #include <atomic>
+#include <chrono>
 
 #include <rime_api.h>
 
@@ -109,6 +110,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
     bool active = false;    // 结果已就绪、正在注入或已重排
     bool suppressed = false;
     int visible_count = 0;
+    int page_size = 0;
     int generated_index = 1;
     int highlight = 0;      // 视觉高亮
     std::string identity;   // 原始输入、已确认前缀及剩余拼音
@@ -117,11 +119,17 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
     std::wstring top_text;  // 模型给的首选，选中时直接上屏
     std::wstring commit_text;  // 待上屏，_Respond 会取走
     std::string last_comp_key;  // 当前组合键，用于判断输入是否变化
+    bool has_surrounding = false;
+    bool private_input = false;
+    bool generation_consumed = false;
+    bool frozen = false;
+    weasel::CandidateInfo displayed;
     std::string surrounding_before;
     std::string last_committed;
     std::vector<int> visual_to_librime;
     std::string zhiyi_identity;
     bool zhiyi_pending = false;
+    std::chrono::steady_clock::time_point zhiyi_started{};
   };
 
   bool _HasAnyNeuralModel() const;
@@ -193,6 +201,8 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   bool m_trigram_enabled = true;
   double m_trigram_weight = 0.6;
   bool m_zhiyi_enabled = true;
+  bool m_zhiyi_diagnostics = false;
+  int m_zhiyi_limit = 16;
   double m_zhiyi_weight = 1.0;
   std::atomic<bool> m_rerank_enabled{true};
   unsigned long long m_p2c_commit_seq = 0;

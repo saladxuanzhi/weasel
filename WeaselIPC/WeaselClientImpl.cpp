@@ -104,11 +104,11 @@ bool ClientImpl::FetchContext() {
   return ret != 0;
 }
 
-void ClientImpl::UpdateSurroundingText(std::wstring const& text) {
+void ClientImpl::UpdateSurroundingText(std::wstring const& text, bool private_input) {
   if (!_Active())
     return;
 
-  std::wstring sanitized = text;
+  std::wstring sanitized = private_input ? L"" : text;
   for (wchar_t& ch : sanitized) {
     if (ch == L'\r' || ch == L'\n')
       ch = L' ';
@@ -122,6 +122,8 @@ void ClientImpl::UpdateSurroundingText(std::wstring const& text) {
     }
     sanitized = sanitized.substr(start);
   }
+  if (private_input)
+    channel << L"private=1\n";
   channel << L"surrounding=" << sanitized << L"\n.\n";
   _SendMessage(WEASEL_IPC_UPDATE_SURROUNDING_TEXT, 0, session_id);
 }
@@ -284,8 +286,8 @@ bool Client::FetchContext() {
   return m_pImpl->FetchContext();
 }
 
-void Client::UpdateSurroundingText(std::wstring const& text) {
-  m_pImpl->UpdateSurroundingText(text);
+void Client::UpdateSurroundingText(std::wstring const& text, bool private_input) {
+  m_pImpl->UpdateSurroundingText(text, private_input);
 }
 
 bool Client::IsRerankEnabled() {

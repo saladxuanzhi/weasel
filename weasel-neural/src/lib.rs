@@ -535,6 +535,10 @@ pub unsafe extern "C" fn zhiyi_score_candidates(
     let out_slice = std::slice::from_raw_parts_mut(out_scores, n);
     match scorer.score(context, &per_item_typed[0], &cand_refs) {
         Ok(logits) => {
+            if logits.len() != n || !logits.iter().all(|v| v.is_finite()) {
+                set_error("zhiyi_score_candidates: invalid scores");
+                return -1;
+            }
             let max = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max) as f64;
             let sum: f64 = logits.iter().map(|&l| (f64::from(l) - max).exp()).sum();
             let log_sum = sum.ln();

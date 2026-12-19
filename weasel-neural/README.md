@@ -16,7 +16,21 @@ Weasel 的 Rust 本地推理组件。
 
 防抖、后台调度、分段边界和候选合并由 C++ 服务端负责。
 显示、定位和选词由 Weasel 前端处理。
-本组件不包含知意重排，也不使用前文做语义排序。
+本组件也提供知意选词和章句三元打分。知意带 N-gram 表的模型使用移植自青简的 CPU 推理实现，
+包含 PQ16 记忆表、拼音槽位投影、按行 int8 矩阵乘和两项上文缓存。
+`WEASEL_ZHIYI_THREADS` 可限制推理线程数。旧版无 N-gram 模型保留 Candle 路径。
+
+从本目录执行 `cargo run --release --bin zhiyi-check -- /path/to/zhiyi` 可比较首次和重复评分。
+在 Linux 上可使用固定候选回放完整的分数合并，测试不访问个人输入记录。
+
+```sh
+cargo build --release --locked --lib
+g++ -O2 -std=c++17 -I../include -Iinclude ../test/TestP2cEngine/real_rerank.cpp \
+  -Ltarget/release -lweasel_p2c -o target/real_rerank
+LD_LIBRARY_PATH=target/release target/real_rerank /path/to/zhiyi /path/to/zhangju-full.qjm
+```
+
+回放不包含 Windows 文本读取、候选窗口刷新和真实词库召回。
 
 ## 构建与打包
 

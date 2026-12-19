@@ -471,10 +471,11 @@ void WeaselTSF::HandleUICallback(size_t* const sel,
 // ---------------------------------------------------------------------------
 
 void WeaselTSF::_ScheduleP2cPoll() {
-  _p2cPollsLeft = 20;  // 60 ms × 20 = 1.2 s，够覆盖防抖 + 最慢的一次推理
+  _lastPolledCandidates.clear();
+  _p2cPollsLeft = 75;  // 16 ms × 75 ≈ 1.2 s
   if (_p2cTimerRunning)
     return;
-  _p2cTimerId = ::SetTimer(NULL, 0, 60, &WeaselTSF::_P2cTimerProc);
+  _p2cTimerId = ::SetTimer(NULL, 0, 16, &WeaselTSF::_P2cTimerProc);
   if (!_p2cTimerId) {
     _p2cPollsLeft = 0;
     return;
@@ -532,7 +533,8 @@ void WeaselTSF::_P2cPoll() {
     return;
   }
 
-  if (_status.composing && !parser.p2c_pending) {
+  if (_status.composing && _lastPolledCandidates != context->cinfo) {
+    _lastPolledCandidates = context->cinfo;
     _pendingUIContext = context;
     _pendingUIStatus = _status;
     _hasPendingUI = true;

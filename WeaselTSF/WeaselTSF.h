@@ -131,7 +131,7 @@ class WeaselTSF : public ITfTextInputProcessorEx,
                             ITfContext* pContext,
                             std::wstring* out_before,
                             bool* out_private);
-  void _SendSurroundingText(const std::wstring& text);
+  void _SendSurroundingText(const std::wstring& text, bool private_input);
   void _ResetSurroundingText(bool notifyServer);
 
   /* Language bar */
@@ -263,6 +263,7 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   bool _isForeground = false;
   ULONGLONG _conversionGuardUntil = 0;
 
-  std::wstring _lastSurroundingText;
   bool _hasLastSurroundingText = false;
+  bool _surroundingChanged = false;
+  weasel::CandidateInfo _lastPolledCandidates;
 };
