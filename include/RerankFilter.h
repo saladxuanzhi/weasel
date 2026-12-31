@@ -36,8 +36,8 @@ inline std::vector<size_t> VisibleOrder(size_t count,
     if (eligible[k] < count)
       order[eligible[slot++]] = eligible[k];
   }
-  if (!sorted.empty() && eligible[sorted.front()] >= count)
-    order.insert(order.begin(), eligible[sorted.front()]);
+  if (!sorted.empty() && eligible.front() < count && eligible[sorted.front()] >= count)
+    order.insert(order.begin() + eligible.front(), eligible[sorted.front()]);
   return order;
 }
 
@@ -176,7 +176,7 @@ inline bool ParseRerankPreedit(const std::string& remaining_preedit,
   return true;
 }
 
-// 仅选取与首选同字数且完整覆盖全部输入音节的纯中文候选下标；
+// 仅选取字数等于输入音节数的纯中文候选下标；
 // 不足 2 条时返回空（不重排，绝不让短片段或非中文候选抢位）。
 inline std::vector<size_t> SelectRerankCandidates(
     const std::vector<std::string>& cand_utf8,
@@ -184,15 +184,10 @@ inline std::vector<size_t> SelectRerankCandidates(
   std::vector<size_t> eligible;
   if (cand_utf8.size() < 2 || expected_syllables == 0)
     return eligible;
-  if (!IsPureChineseUtf8(cand_utf8[0]))
-    return eligible;
-  const size_t first_len = CountUtf8Codepoints(cand_utf8[0]);
-  if (first_len != expected_syllables)
-    return eligible;
 
   for (size_t i = 0; i < cand_utf8.size(); ++i) {
     if (IsPureChineseUtf8(cand_utf8[i]) &&
-        CountUtf8Codepoints(cand_utf8[i]) == first_len) {
+        CountUtf8Codepoints(cand_utf8[i]) == expected_syllables) {
       eligible.push_back(i);
     }
   }

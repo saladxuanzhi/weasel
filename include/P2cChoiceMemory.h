@@ -104,6 +104,29 @@ class P2cChoiceMemory {
     return true;
   }
 
+  // A bounded prefix lookup for previously selected English spellings.
+  bool Completion(const std::string& prefix, std::string* out) const {
+    if (prefix.size() < 3)
+      return false;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const Entry* best = nullptr;
+    int remaining = 64;
+    for (auto it = m_entries.lower_bound(prefix); it != m_entries.end() &&
+         it->first.compare(0, prefix.size(), prefix) == 0 && remaining-- > 0; ++it) {
+      for (const auto& entry : it->second) {
+        if (entry.text.find_first_not_of(
+                "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ ") != std::string::npos)
+          continue;
+        if (!best || entry.count > best->count ||
+            (entry.count == best->count && entry.day > best->day))
+          best = &entry;
+      }
+    }
+    if (best)
+      *out = best->text;
+    return best != nullptr;
+  }
+
   // 删除指定 (keys, text) 记忆并更新磁盘文件。
   bool Forget(const std::string& keys, const std::string& text) {
     if (keys.empty() || text.empty())

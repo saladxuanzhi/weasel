@@ -33,6 +33,18 @@ class P2cEngine {
     int max_chars = 0;
     // 少于这么多字母的输入不问模型：短输入词库给得更准，模型只会拖慢
     int min_keys = 12;
+    bool mixed = false;
+    bool protect_english = true;
+    bool mixed_context = true;
+    int mixed_min = 3;
+    int mixed_max = 64;
+    int mixed_limit = 5;
+    int mixed_delay = 35;
+    int mixed_flags = 63;
+    bool correction = false;
+    int correction_min = 4;
+    int correction_max = 24;
+    int correction_delay = 60;
   };
 
   P2cEngine();
@@ -46,6 +58,8 @@ class P2cEngine {
   void Stop();
 
   bool available() const;
+  bool mixed_available() const;
+  bool CanMix(const std::string& raw) const;
   bool trigram_available() const;
   bool zhiyi_available() const;
   std::wstring error() const;
@@ -61,10 +75,14 @@ class P2cEngine {
                 std::vector<double>* out_scores) const;
 
   // 这段输入值不值得问模型（长度门槛 + 全是小写字母）。
-  bool WorthAsking(const std::string& keys) const;
+  bool NeedsCorrection(const std::string& keys) const;
+  bool WorthAsking(const std::string& keys, bool allow_correction = true) const;
 
   // 登记一次请求，keys 是不带分隔的小写全拼。
-  void Request(uintptr_t session_key, const std::string& keys);
+  void Request(uintptr_t session_key, const std::string& keys,
+               bool correction = false, const std::string& context = {},
+               int mixed_mode = -1, const std::string& preferred = {},
+               bool prefix_match = false);
 
   // 登记一次知意异步重排请求。
   void RequestZhiyi(uintptr_t session_key,
@@ -81,7 +99,8 @@ class P2cEngine {
   // 取结果。只有结果确实对应当前这串 keys 时才返回 true。
   bool Result(uintptr_t session_key,
               const std::string& keys,
-              std::vector<std::wstring>* texts) const;
+              std::vector<std::wstring>* texts, std::wstring* spelling = nullptr,
+              int* mixed_position = nullptr) const;
 
   // 取知意结果。只有结果确实对应当前 identity 时才返回 true。
   bool ZhiyiResult(uintptr_t session_key,

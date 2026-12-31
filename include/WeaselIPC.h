@@ -37,6 +37,7 @@ enum WEASEL_IPC_COMMAND {
   WEASEL_IPC_FETCH_CONTEXT,
   WEASEL_IPC_UPDATE_SURROUNDING_TEXT,
   WEASEL_IPC_QUERY_RERANK,
+  WEASEL_IPC_QUERY_MIXED_MODE,
   WEASEL_IPC_LAST_COMMAND
 };
 
@@ -96,6 +97,7 @@ struct RequestHandler {
   virtual void FetchContext(DWORD session_id, EatLine eat) {}
   // 更新光标前的上下文文本，供上下文重排使用。
   virtual void UpdateSurroundingText(LPWSTR buffer, DWORD session_id) {}
+  virtual int MixedMode() { return 1; }
   virtual bool IsRerankEnabled() const { return false; }
 };
 
@@ -162,6 +164,7 @@ class Client {
   void UpdateSurroundingText(std::wstring const& text, bool private_input = false);
   // 查询服务端重排模型当前是否开启
   bool IsRerankEnabled();
+  int MixedMode();
   // 读取server返回的数据
   bool GetResponseData(ResponseHandler handler);
 

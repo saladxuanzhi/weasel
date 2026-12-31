@@ -6,3 +6,4 @@ patch:
   contextual_pair/max_entries: 20000
   # 在显式置顶前处理，让原有置顶规则继续生效。
   engine/filters/@before 4: lua_filter@*contextual_pair
+  reduce_english_filter/mode: custom

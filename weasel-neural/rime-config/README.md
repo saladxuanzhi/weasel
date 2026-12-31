@@ -9,6 +9,10 @@
 4. 如果原先有万象 gram，删除源方案中的 grammar 段，将 translator/contextual_suggestions 设为 false，再移除不再使用的 gram 文件。
 5. Windows 托盘右键“重新部署”，再重启小狼毫服务。
 
+混输需使用同一版本的服务端、TSF 和推理 DLL。在中文模式下试打 `woyongpython`。右键“混输策略”直接更新用户目录 `weasel.custom.yaml` 中的 `mixed_input/mode`，可选 `chinese_first`、`balanced` 或 `english_first`。切换后下一次输入生效。[配置说明](../../README.md#中英文混输)
+
+独立表情面板默认按 Ctrl + Shift + E 唤起。若原方案仍有内联表情，请在 `rime_ice.schema.yaml` 移除 `simplifier@emoji` 滤镜及对应的 emoji 开关。仅修改 reset 不能阻止旧状态恢复。更新雾凇后需复查这两处。错拼纠正依赖匹配版本的推理 DLL 和通变模型。
+
 本仓库不提供模型权重下载。请到 [青简项目](https://github.com/qingjian-team/qingjian) 查阅获取方式。
 模型仍需放入安装目录或用户目录。文件名为 hanzhang-tongbian-small.qjm。
 原生 DLL 已随安装包提供。安装器会将匹配架构的 weasel_p2c.dll 放到服务端同目录。无需单独下载。

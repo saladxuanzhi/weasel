@@ -128,6 +128,17 @@ void ClientImpl::UpdateSurroundingText(std::wstring const& text, bool private_in
   _SendMessage(WEASEL_IPC_UPDATE_SURROUNDING_TEXT, 0, session_id);
 }
 
+int ClientImpl::MixedMode() {
+  if (!_Connected())
+    return 1;
+  const auto value = _SendMessage(WEASEL_IPC_QUERY_MIXED_MODE, 0, session_id);
+  return value >= 1 && value <= 3 ? static_cast<int>(value - 1) : 1;
+}
+
+int Client::MixedMode() {
+  return m_pImpl->MixedMode();
+}
+
 bool ClientImpl::IsRerankEnabled() {
   if (!_Connected())
     return false;

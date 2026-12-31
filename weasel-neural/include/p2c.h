@@ -122,6 +122,25 @@ int trigram_last_word(TrigramHandle* handle,
 
 typedef struct ZhiyiHandle ZhiyiHandle;
 
+/* Optional correction exports. Pass NULL for unused context and trigram.
+ * On success release the result with the exact returned count. */
+typedef struct CorrectionCandidate {
+  char* text;
+  char* corrected_keys;
+  double score;
+} CorrectionCandidate;
+/* mode 0/1/2 = Chinese/balanced/English. flags: sentence=1, complete=2,
+ * restore case=4, technical terms=8, spaces=16, identifiers=32.
+ * Returns 0 for no match, slot 1..3, or 4 for prefix-only completions.
+ * Writes newline-delimited UTF-8 into caller-owned storage. */
+int mixed_predict(const TrigramHandle* trigram, const char* raw,
+                  const char* context, int mode, int flags,
+                  int min_keys, int max_results, char* out, int capacity);
+int p2c_needs_correction(const char* raw);
+int p2c_correct(const P2cHandle*, const TrigramHandle*, const char* context,
+                const char* raw, int max_results, CorrectionCandidate** out);
+void p2c_correction_free(CorrectionCandidate*, int count);
+
 /*
  * 加载知意选词模型目录（含 tokenizer.json / unified_vocab.json / config.json / model.safetensors）。
  * 失败返回 NULL，原因见 p2c_last_error()。

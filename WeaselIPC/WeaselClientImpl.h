@@ -26,6 +26,7 @@ class ClientImpl {
   bool FetchContext();
   void UpdateSurroundingText(std::wstring const& text, bool private_input = false);
   bool IsRerankEnabled();
+  int MixedMode();
   void UpdateInputPosition(RECT const& rc);
   void FocusIn();
   void FocusOut();

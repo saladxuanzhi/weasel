@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <numeric>
 
 struct Example {
   const char *context, *keys, *syllables, *expected;
@@ -31,7 +32,7 @@ int main(int argc, char** argv) {
       {"这件事我已经","zuo","zuo","做",zuo},
       {"他跑","de","de","得",de},
       {"这是我","de","de","的",de},
-      {"我们要保障公民的","quanli","quan,li","权利",{"全力","权力","权利"}},
+      {"我们要保障公民的","quanli","quan,li","权利",{"全力","权力","圈里","劝离","泉里","全利","权利"}},
       {"今天天气很好，我们去公园","sanbu","san,bu","散步",{"散步","散布","三部"}},
       {"我们下次有机会","zai","zai","再",zai},
       {"请在沙发上","zuo","zuo","坐",zuo},
@@ -60,6 +61,20 @@ int main(int argc, char** argv) {
       scores[i] = weasel::ContextScore(neural[i], 0.6 * lm[i], i, count, true, false);
     auto best = std::max_element(scores.begin(), scores.end()) - scores.begin();
     bool hit = std::string(c.words[best]) == c.expected;
+    if (std::string(c.keys) == "quanli") {
+      // A six-item first page followed by the expected homophone.
+      std::vector<std::string> words(c.words.begin(), c.words.end());
+      auto eligible = weasel::SelectRerankCandidates(words, count);
+      std::vector<size_t> sorted(eligible.size());
+      std::iota(sorted.begin(), sorted.end(), 0);
+      std::stable_sort(sorted.begin(), sorted.end(), [&](size_t i, size_t j) {
+        return scores[eligible[i]] > scores[eligible[j]];
+      });
+      auto mapping = weasel::VisibleOrder(6, eligible, sorted);
+      bool promoted = hit && mapping.size() == 7 && mapping.front() == 6;
+      std::sort(mapping.begin(), mapping.end());
+      contextual_pair &= promoted && mapping == std::vector<size_t>{0,1,2,3,4,5,6};
+    }
     hits += hit;
     if (std::string(c.keys) == "zai" && (std::string(c.context) == "我现在" ||
                            std::string(c.context) == "我们下次有机会"))

@@ -4,6 +4,7 @@
 
 // nasty
 #include <resource.h>
+#include <MixedMenu.h>
 
 static UINT mode_icon[] = {IDI_ZH, IDI_ZH, IDI_EN, IDI_RELOAD};
 static const WCHAR* mode_label[] = {NULL, /*L"中文"*/ NULL, /*L"西文"*/ NULL,
@@ -18,20 +19,11 @@ WeaselTrayIcon::WeaselTrayIcon(weasel::UI& ui)
       m_disabled(false) {}
 
 void WeaselTrayIcon::CustomizeMenu(HMENU hMenu) {
+  m_menu_target = ::GetForegroundWindow();
   if (!hMenu)
     return;
-  const bool enabled = m_is_rerank_enabled ? m_is_rerank_enabled() : false;
-  const LANGID langid = GetThreadUILanguage();
-  const wchar_t* label = nullptr;
-  if (langid == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED)) {
-    label = enabled ? L"关闭重排模型 (&M)" : L"开启重排模型 (&M)";
-  } else if (langid == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL)) {
-    label = enabled ? L"關閉重排模型 (&M)" : L"開啟重排模型 (&M)";
-  } else {
-    label = enabled ? L"Disable rerank model (&M)" : L"Enable rerank model (&M)";
-  }
-  ::ModifyMenuW(hMenu, ID_WEASELTRAY_TOGGLE_RERANK, MF_BYCOMMAND | MF_STRING,
-                ID_WEASELTRAY_TOGGLE_RERANK, label);
+  const int mode = m_mixed_mode ? m_mixed_mode() : 1;
+  UpdateMixedMenu(hMenu, mode);
 }
 
 BOOL WeaselTrayIcon::Create(HWND hTargetWnd) {

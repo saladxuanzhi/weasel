@@ -23,6 +23,7 @@ compile_commands.json
 /output/weasel*.dll
 /output/*.ime
 /output/*.txt
+!/output/COPYING-unicode.txt
 /output/*.bat
 /output/data/essay.txt
 /output/data/opencc/

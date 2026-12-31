@@ -242,6 +242,7 @@ program_files:
   File "7z.dll"
   File "7z.exe"
   File "COPYING-curl.txt"
+  File "COPYING-unicode.txt"
   File "curl.exe"
   File "curl-ca-bundle.crt"
   File "rime-install.bat"

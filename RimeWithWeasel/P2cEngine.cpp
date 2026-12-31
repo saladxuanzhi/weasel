@@ -2,6 +2,8 @@
 #include <P2cEngine.h>
 
 #include <chrono>
+#include <algorithm>
+#include <sstream>
 #include <condition_variable>
 #include <cstring>
 #include <map>
@@ -15,6 +17,12 @@ namespace {
 typedef void P2cHandle;
 typedef void TrigramHandle;
 typedef void ZhiyiHandle;
+
+struct CorrectionCandidate {
+  char* text;
+  char* corrected_keys;
+  double score;
+};
 
 struct P2cCandidate {
   char* text;
@@ -52,6 +60,8 @@ struct P2cEngine::Impl {
   struct Stored {
     std::string keys;
     std::vector<std::wstring> texts;
+    std::wstring spelling;
+    int mixed_position = 0;
     unsigned long long seq = 0;
   };
 
@@ -105,6 +115,16 @@ struct P2cEngine::Impl {
   LastErrorFn last_error = nullptr;
   LoadFn load = nullptr;
   FreeFn free = nullptr;
+  int (__cdecl *needs)(const char*) = nullptr;
+  int (__cdecl *correct)(P2cHandle*, TrigramHandle*, const char*, const char*,
+                         int, CorrectionCandidate**) = nullptr;
+  void (__cdecl *free_correction)(CorrectionCandidate*, int) = nullptr;
+  int (__cdecl *mixed_predict)(TrigramHandle*, const char*, const char*, int, int, int, int, char*, int) = nullptr;
+  int request_mode = -1;
+  std::string request_preference;
+  bool request_prefix = false;
+  bool request_correction = false;
+  std::string request_context;
   ConvertFn convert = nullptr;
   FreeCandidatesFn free_candidates = nullptr;
   P2cScoreFn p2c_score = nullptr;
@@ -155,6 +175,18 @@ P2cEngine::~P2cEngine() {
 
 bool P2cEngine::available() const {
   return m_impl->handle != nullptr;
+}
+
+bool P2cEngine::mixed_available() const {
+  return m_impl->config.mixed && m_impl->mixed_predict;
+}
+
+bool P2cEngine::CanMix(const std::string& raw) const {
+  return mixed_available() && int(raw.size()) >= m_impl->config.mixed_min &&
+      int(raw.size()) <= m_impl->config.mixed_max &&
+      std::all_of(raw.begin(), raw.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+      });
 }
 
 bool P2cEngine::trigram_available() const {
@@ -216,11 +248,18 @@ void P2cEngine::SetReadyCallback(ReadyCallback cb, void* context) {
   m_impl->ready_context = context;
 }
 
-bool P2cEngine::WorthAsking(const std::string& keys) const {
+bool P2cEngine::NeedsCorrection(const std::string& keys) const {
+  const auto& cfg = m_impl->config;
+  return cfg.correction && m_impl->handle && m_impl->needs && m_impl->correct &&
+      m_impl->free_correction && (int)keys.size() >= cfg.correction_min &&
+      (int)keys.size() <= cfg.correction_max && m_impl->needs(keys.c_str());
+}
+
+bool P2cEngine::WorthAsking(const std::string& keys, bool allow_correction) const {
   if (m_impl->handle == nullptr)
     return false;
   if ((int)keys.size() < m_impl->config.min_keys)
-    return false;
+    return allow_correction && NeedsCorrection(keys);
   for (char c : keys) {
     if (c < 'a' || c > 'z')
       return false;
@@ -238,7 +277,7 @@ bool P2cEngine::Start(const Config& config) {
     return false;
   }
   if (config.model_path.empty() && config.trigram_model_path.empty() &&
-      config.zhiyi_model_dir.empty()) {
+      config.zhiyi_model_dir.empty() && !config.mixed) {
     m_impl->error = L"没有配置模型路径";
     return false;
   }
@@ -270,6 +309,10 @@ bool P2cEngine::Start(const Config& config) {
   opt_bind(m_impl->last_error, "p2c_last_error");
   opt_bind(m_impl->load, "p2c_load");
   opt_bind(m_impl->free, "p2c_free");
+  opt_bind(m_impl->mixed_predict, "mixed_predict");
+  opt_bind(m_impl->needs, "p2c_needs_correction");
+  opt_bind(m_impl->correct, "p2c_correct");
+  opt_bind(m_impl->free_correction, "p2c_correction_free");
   opt_bind(m_impl->convert, "p2c_convert");
   opt_bind(m_impl->free_candidates, "p2c_candidates_free");
   opt_bind(m_impl->p2c_score, "p2c_score");
@@ -323,7 +366,7 @@ bool P2cEngine::Start(const Config& config) {
     }
   }
 
-  if (!m_impl->handle && !m_impl->trigram_handle && !m_impl->zhiyi_handle) {
+  if (!m_impl->handle && !m_impl->trigram_handle && !m_impl->zhiyi_handle && !mixed_available()) {
     m_impl->error =
         first_err.empty() ? L"未能加载任何模型或 dll 缺少对应导出" : first_err;
     Stop();
@@ -334,7 +377,7 @@ bool P2cEngine::Start(const Config& config) {
   m_impl->stopping = false;
   m_impl->done_seq = m_impl->request_seq;
   m_impl->zhiyi_done_seq = m_impl->zhiyi_request_seq;
-  if (m_impl->handle)
+  if (m_impl->handle || mixed_available())
     m_impl->worker = std::thread(&P2cEngine::_Worker, this, false);
   if (m_impl->zhiyi_handle)
     m_impl->zhiyi_worker = std::thread(&P2cEngine::_Worker, this, true);
@@ -377,6 +420,7 @@ void P2cEngine::Stop() {
   m_impl->last_error = nullptr;
   m_impl->load = nullptr;
   m_impl->free = nullptr;
+  m_impl->mixed_predict = nullptr;
   m_impl->convert = nullptr;
   m_impl->free_candidates = nullptr;
   m_impl->p2c_score = nullptr;
@@ -389,13 +433,23 @@ void P2cEngine::Stop() {
   m_impl->zhiyi_score_candidates = nullptr;
 }
 
-void P2cEngine::Request(uintptr_t session_key, const std::string& keys) {
-  if (m_impl->handle == nullptr)
+void P2cEngine::Request(uintptr_t session_key, const std::string& keys,
+                        bool correction, const std::string& context,
+                        int mixed_mode, const std::string& preferred,
+                        bool prefix_match) {
+  if (!CanMix(keys))
+    mixed_mode = -1;
+  if (m_impl->handle == nullptr && mixed_mode < 0)
     return;
   {
     std::lock_guard<std::mutex> lock(m_impl->mutex);
     m_impl->request_key = session_key;
     m_impl->request_keys = keys;
+    m_impl->request_correction = correction && NeedsCorrection(keys);
+    m_impl->request_context = context;
+    m_impl->request_mode = mixed_mode;
+    m_impl->request_preference = preferred;
+    m_impl->request_prefix = prefix_match;
     m_impl->request_time = std::chrono::steady_clock::now();
     ++m_impl->request_seq;
   }
@@ -451,11 +505,16 @@ void P2cEngine::ClearAll() {
 
 bool P2cEngine::Result(uintptr_t session_key,
                        const std::string& keys,
-                       std::vector<std::wstring>* texts) const {
+                       std::vector<std::wstring>* texts, std::wstring* spelling,
+                       int* mixed_position) const {
   std::lock_guard<std::mutex> lock(m_impl->mutex);
   auto it = m_impl->results.find(session_key);
   if (it == m_impl->results.end() || it->second.keys != keys)
     return false;
+  if (mixed_position)
+    *mixed_position = it->second.mixed_position;
+  if (spelling)
+    *spelling = it->second.spelling;
   if (texts)
     *texts = it->second.texts;
   return true;
@@ -480,6 +539,11 @@ void P2cEngine::_Worker(bool run_zhiyi) {
 
   for (;;) {
 
+    bool correction = false;
+    int mode = -1;
+    std::string preferred;
+    bool prefix_match = false;
+    std::string context;
     uintptr_t key = 0;
     std::string keys;
     unsigned long long seq = 0;
@@ -524,8 +588,14 @@ void P2cEngine::_Worker(bool run_zhiyi) {
         seq = m_impl->request_seq;
         key = m_impl->request_key;
         keys = m_impl->request_keys;
-        const auto deadline =
-            m_impl->request_time + std::chrono::milliseconds(debounce);
+        correction = m_impl->request_correction;
+        context = m_impl->request_context;
+        mode = m_impl->request_mode;
+        preferred = m_impl->request_preference;
+        prefix_match = m_impl->request_prefix;
+        const auto delay = mode >= 0 ? m_impl->config.mixed_delay :
+            correction ? m_impl->config.correction_delay : debounce;
+        const auto deadline = m_impl->request_time + std::chrono::milliseconds(delay);
         bool interrupted =
             m_impl->cv.wait_until(lock, deadline, [this, seq] {
               return m_impl->stopping || m_impl->request_seq != seq;
@@ -574,9 +644,78 @@ void P2cEngine::_Worker(bool run_zhiyi) {
           m_impl->ready(key, m_impl->ready_context);
       } else {
         std::vector<std::wstring> texts;
+        std::wstring spelling;
+        int position = 0;
+        const auto& cfg = m_impl->config;
+        const bool generate = mode < 0 || WorthAsking(keys, false);
+        std::vector<std::wstring> completions;
+        if (mode >= 0) {
+          char buffer[2048] = {};
+          int rank = m_impl->mixed_predict(
+              cfg.mixed_context ? m_impl->trigram_handle : nullptr, keys.c_str(),
+              cfg.mixed_context ? context.c_str() : "", mode, cfg.mixed_flags,
+              cfg.mixed_min, cfg.mixed_limit, buffer, sizeof(buffer));
+          if (rank > 0) {
+            position = rank == 4 ? (mode == 0 ? 3 : 2) : rank;
+            std::istringstream lines(buffer);
+            std::string item;
+            while (std::getline(lines, item) && int(texts.size()) < cfg.mixed_limit)
+              if (!item.empty())
+                texts.push_back(UTF8toUTF16(item.c_str()));
+          }
+          // A learned prefix is a completion, never an exact spelling.
+          if (prefix_match && (rank == 0 || rank == 4)) {
+            auto choice = UTF8toUTF16(preferred.c_str());
+            texts.erase(std::remove(texts.begin(), texts.end(), choice), texts.end());
+            texts.insert(texts.begin(), choice);
+            if (int(texts.size()) > cfg.mixed_limit)
+              texts.resize(cfg.mixed_limit);
+            position = mode == 0 ? 3 : 2;
+            rank = 4;
+          }
+          if ((rank == 4 && (correction || generate)) ||
+              (correction && !cfg.protect_english)) {
+            completions.swap(texts);
+            position = 0;
+          }
+          if (!prefix_match && !preferred.empty()) {
+            auto choice = UTF8toUTF16(preferred.c_str());
+            texts.erase(std::remove(texts.begin(), texts.end(), choice), texts.end());
+            texts.insert(texts.begin(), choice);
+            if (int(texts.size()) > cfg.mixed_limit)
+              texts.resize(cfg.mixed_limit);
+            position = mode == 0 ? 3 : 1;
+          }
+          if (texts.empty()) {
+            position = 0;
+            // A quick vocabulary lookup must not advance neural inference.
+            if (correction || generate) {
+              lock.lock();
+              auto due = m_impl->request_time + std::chrono::milliseconds(
+                  correction ? cfg.correction_delay : debounce);
+              if (m_impl->cv.wait_until(lock, due, [this, seq] {
+                    return m_impl->stopping || m_impl->request_seq != seq;
+                  }))
+                continue;
+              lock.unlock();
+            }
+          }
+        }
+        if (texts.empty() && correction) {
+          CorrectionCandidate* hits = nullptr;
+          int count = m_impl->correct(m_impl->handle, m_impl->trigram_handle,
+                                      context.c_str(), keys.c_str(), 1, &hits);
+          if (count > 0 && hits) {
+            texts.push_back(UTF8toUTF16(hits->text));
+            spelling = UTF8toUTF16(hits->corrected_keys);
+            m_impl->free_correction(hits, count);
+          }
+        }
         P2cCandidate* cands = nullptr;
-        int n = m_impl->convert(m_impl->handle, keys.c_str(), beam,
-                                m_impl->config.max_chars, &cands);
+        int n = texts.empty() && generate && m_impl->handle &&
+                (!correction || (int)keys.size() >= cfg.min_keys)
+                    ? m_impl->convert(m_impl->handle, keys.c_str(), beam,
+                                m_impl->config.max_chars, &cands) : 0;
         if (n > 0 && cands) {
           texts.reserve(n);
           for (int i = 0; i < n; ++i) {
@@ -584,6 +723,11 @@ void P2cEngine::_Worker(bool run_zhiyi) {
               texts.push_back(UTF8toUTF16(cands[i].text));
           }
           m_impl->free_candidates(cands, n);
+        }
+
+        if (texts.empty() && !completions.empty()) {
+          texts.swap(completions);
+          position = mode == 0 ? 3 : 2;
         }
 
         // 算完才发现又敲了新键，结果直接丢，避免把过期的句子给出去
@@ -596,6 +740,8 @@ void P2cEngine::_Worker(bool run_zhiyi) {
         Impl::Stored result;
         result.keys = keys;
         result.texts = std::move(texts);
+        result.spelling = std::move(spelling);
+        result.mixed_position = position;
         result.seq = seq;
         m_impl->results[key] = std::move(result);
         lock.unlock();

@@ -106,6 +106,24 @@ int zhiyiScore(void*, const char* ctx, const char* keys, const char* const* cand
   }
   return 0;
 }
+int predict(void*,const char* raw,const char*,int mode,int,int,int,char* out,int) {
+  if(!std::strcmp(raw,"weti")) {
+    std::strcpy(out,"wetting");
+    return 4;
+  }
+  if(std::strcmp(raw,"python") && std::strcmp(raw,"pyt")) return 0;
+  std::strcpy(out,"Python\nPyTorch");
+  return mode==0?3:1;
+}
+struct Correction { char* text; char* spelling; double score; };
+int needs(const char* keys) { return !std::strcmp(keys,"weti"); }
+int correct(void*,void*,const char* context,const char* raw,int,Correction** out) {
+  assert(needs(raw) && !std::strcmp(context,"before"));
+  static char text[] = "answer", spelling[] = "wen'ti";
+  *out = new Correction{text,spelling,0};
+  return 1;
+}
+void freeCorrection(Correction* hit,int count) { assert(count==1); delete hit; }
 HMODULE LoadLibraryW(const wchar_t*) { return reinterpret_cast<void*>(1); }
 FARPROC GetProcAddress(HMODULE,const char* name) {
   if(!std::strcmp(name,"p2c_load")) return reinterpret_cast<FARPROC>(load);
@@ -114,6 +132,10 @@ FARPROC GetProcAddress(HMODULE,const char* name) {
   if(!std::strcmp(name,"p2c_convert")) return reinterpret_cast<FARPROC>(convert);
   if(!std::strcmp(name,"p2c_candidates_free")) return reinterpret_cast<FARPROC>(freeCandidates);
   if(!g_export_optional) return nullptr;
+  if(!std::strcmp(name,"mixed_predict")) return reinterpret_cast<FARPROC>(predict);
+  if(!std::strcmp(name,"p2c_needs_correction")) return reinterpret_cast<FARPROC>(needs);
+  if(!std::strcmp(name,"p2c_correct")) return reinterpret_cast<FARPROC>(correct);
+  if(!std::strcmp(name,"p2c_correction_free")) return reinterpret_cast<FARPROC>(freeCorrection);
   if(!std::strcmp(name,"p2c_score")) return reinterpret_cast<FARPROC>(p2cScore);
   if(!std::strcmp(name,"trigram_load")) return reinterpret_cast<FARPROC>(trigramLoad);
   if(!std::strcmp(name,"trigram_free")) return reinterpret_cast<FARPROC>(trigramFree);
@@ -209,6 +231,59 @@ int main(int argc, char** argv) {
   assert(!engine.trigram_available());
   assert(!engine.zhiyi_available());
 
+  {
+    weasel::P2cEngine correction;
+    auto cfg=config;
+    cfg.correction=true;
+    cfg.correction_delay=1;
+    assert(correction.Start(cfg));
+    assert(correction.WorthAsking("weti") && !correction.WorthAsking("weti",false));
+    assert(!correction.WorthAsking("nihao"));
+    correction.Request(10,"weti",true,"before");
+    std::wstring spelling;
+    waitFor([&]{return correction.Result(10,"weti",&texts,&spelling);});
+    assert(texts.size()==1 && texts.front()==L"answer" && spelling==L"wen'ti");
+    correction.Clear(10);
+    assert(!correction.Result(10,"weti",nullptr));
+  }
+  {
+    weasel::P2cEngine mix;
+    auto cfg=config;
+    cfg.mixed=true;
+    cfg.mixed_delay=1;
+    cfg.correction=true;
+    cfg.correction_delay=1;
+    assert(mix.Start(cfg));
+    int position=0;
+    assert(mix.CanMix("GitHub") && !mix.CanMix("ni'hao"));
+    mix.Request(4,"weti",true,"before",1);
+    waitFor([&]{return mix.Result(4,"weti",&texts,nullptr,&position);});
+    assert(!position && texts.front()==L"answer");
+    mix.Request(4,"python",false,"",0);
+    waitFor([&]{return mix.Result(4,"python",&texts,nullptr,&position);});
+    assert(position==3 && texts.size()==2 && texts[0]==L"Python");
+    mix.Request(6,"python",false,"",1,"Pythonic",true);
+    waitFor([&]{return mix.Result(6,"python",&texts,nullptr,&position);});
+    assert(position==1 && texts.front()==L"Python");
+    mix.Request(7,"myp",false,"",1,"MyProject",true);
+    waitFor([&]{return mix.Result(7,"myp",&texts,nullptr,&position);});
+    assert(position==2 && texts.front()==L"MyProject");
+    mix.Request(4,"pyt",false,"",2,"PyTorch");
+    waitFor([&]{return mix.Result(4,"pyt",&texts,nullptr,&position);});
+    assert(position==1 && texts.size()==2 && texts.front()==L"PyTorch");
+    mix.Request(4,"nihao",false,"",1);
+    waitFor([&]{return mix.Result(4,"nihao",&texts,nullptr,&position);});
+    assert(texts.empty() && !position);
+    mix.Request(4,"zhongguorenmin",false,"",1);
+    waitFor([&]{return mix.Result(4,"zhongguorenmin",&texts,nullptr,&position);});
+    assert(texts.front()==L"zhongguorenmin" && !position);
+    mix.Stop();
+    cfg.model_path.clear();
+    assert(mix.Start(cfg) && !mix.available() && mix.mixed_available());
+    mix.Request(5,"python",false,"",2);
+    waitFor([&]{return mix.Result(5,"python",&texts,nullptr,&position);});
+    assert(position==1 && texts.front()==L"Python");
+  }
   // Backward compatibility: optional exports missing still allows P2C Start.
   {
     g_export_optional = false;
@@ -216,7 +291,10 @@ int main(int argc, char** argv) {
     weasel::P2cEngine::Config ccfg;
     ccfg.dll_path = L"fake"; ccfg.model_path = L"fake";
     ccfg.trigram_model_path = L"fake_tri"; ccfg.zhiyi_model_dir = L"fake_zhiyi";
+    ccfg.correction=true;
+    ccfg.mixed=true;
     assert(compat.Start(ccfg));
+    assert(!compat.WorthAsking("weti") && !compat.CanMix("python"));
     assert(compat.available());
     assert(!compat.trigram_available());
     assert(!compat.zhiyi_available());
@@ -429,7 +507,13 @@ int main(int argc, char** argv) {
         {"去", "区", "取", "曲"}, 1);
     assert(sel1 == (std::vector<size_t>{0, 1, 2, 3}));
 
-    // English top candidate -> skip rerank completely.
+    // Keep a leading English candidate in place, including cross-page wins.
+    assert(weasel::SelectRerankCandidates({"hello", "喝了", "河洛"}, 2) ==
+           (std::vector<size_t>{1, 2}));
+    assert(weasel::VisibleOrder(3, {1, 2, 9}, {2, 0, 1}) ==
+           (std::vector<size_t>{0, 9, 1, 2}));
+    assert(weasel::VisibleOrder(2, {3, 4}, {1, 0}) ==
+           (std::vector<size_t>{0, 1}));
     assert(weasel::SelectRerankCandidates(
                {"hello", "喝了", "河洛"}, 1)
                .empty());

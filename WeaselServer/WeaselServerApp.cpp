@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "WeaselServerApp.h"
 #include <filesystem>
+#include <thread>
 
 WeaselServerApp::WeaselServerApp()
     : m_handler(std::make_unique<RimeWithWeaselHandler>(&m_ui)),
@@ -8,8 +9,8 @@ WeaselServerApp::WeaselServerApp()
   // m_handler.reset(new RimeWithWeaselHandler(&m_ui));
   LOG(INFO) << "WeaselServerApp constructed";
   m_server.SetRequestHandler(m_handler.get());
-  tray_icon.SetRerankEnabledCallback(
-      [this]() { return m_handler->IsRerankEnabled(); });
+  tray_icon.SetMixedModeCallback(
+      [this]() { return m_handler->MixedMode(); });
   SetupMenuHandlers();
 }
 
@@ -42,6 +43,8 @@ int WeaselServerApp::Run() {
   LOG(INFO) << "candidate UI created";
 
   LOG(INFO) << "initializing Rime handler";
+  if (!m_handler->CreateEmojiPanel())
+    LOG(ERROR) << "Cannot create emoji panel";
   m_handler->Initialize();
   LOG(INFO) << "Rime handler initialized";
   m_handler->OnUpdateUI([this]() { tray_icon.RequestRefresh(); });
@@ -100,7 +103,22 @@ void WeaselServerApp::SetupMenuHandlers() {
                           std::bind(explore, WeaselUserDataPath()));
   m_server.AddMenuHandler(ID_WEASELTRAY_LOGDIR,
                           std::bind(explore, WeaselLogPath()));
-  m_server.AddMenuHandler(ID_WEASELTRAY_TOGGLE_RERANK, [this] {
-    return m_handler->ToggleRerankEnabled();
+  m_server.AddMenuHandler(ID_WEASELTRAY_EMOJI, [this] {
+    HWND target = tray_icon.MenuTarget();
+    if (!target || !::IsWindow(target) || !::SetForegroundWindow(target) ||
+        ::GetForegroundWindow() != target)
+      return false;
+    return m_handler->OpenTrayEmojiPanel();
   });
+  for (int mode = 0; mode < 3; ++mode) {
+    m_server.AddMenuHandler(ID_WEASELTRAY_MIXED_CHINESE + mode, [this, mode] {
+      if (m_handler->SetMixedMode(mode))
+        return true;
+      std::thread([] {
+        ::MessageBoxW(nullptr, L"无法更新 weasel.custom.yaml，请检查文件权限和 mixed_input/mode 配置。",
+                    L"Weasel", MB_OK | MB_ICONWARNING);
+      }).detach();
+      return false;
+    });
+  }
 }

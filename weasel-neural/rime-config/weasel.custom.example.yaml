@@ -18,3 +18,34 @@ patch:
   # 致一·上下文融合重排（默认开启，找不到模型目录时自动关闭）
   zhiyi/enabled: true
   zhiyi/weight: 1.0
+  zhiyi/multi_candidate_limit: 12
+  # 托盘和语言栏共用此项，选项为 chinese_first、balanced、english_first
+  mixed_input/enabled: true
+  mixed_input/mode: balanced
+  mixed_input/english_min_keys: 3
+  mixed_input/english_completion: true
+  mixed_input/restore_case: true
+  mixed_input/technical_terms: true
+  mixed_input/sentence: true
+  mixed_input/max_keys: 64
+  mixed_input/max_candidates: 5
+  mixed_input/protect_english: true
+  mixed_input/protect_identifiers: true
+  mixed_input/auto_space: true
+  mixed_input/context_enabled: true
+  mixed_input/learn_choices: true
+  mixed_input/max_entries: 20000
+  mixed_input/debounce_ms: 35
+  correction/enabled: true
+  correction/min_keys: 4
+  correction/max_keys: 24
+  correction/debounce_ms: 60
+  correction/position: 2
+  correction/promote_when_broken: false
+  correction/show_corrected_pinyin: true
+  emoji_panel/enabled: true
+  emoji_panel/hotkey: "Control+Shift+E"
+  emoji_panel/close_on_commit: true
+  emoji_panel/columns: 6
+  emoji_panel/default_tab: recent
+  emoji_panel/max_recent: 36

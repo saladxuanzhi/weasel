@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include <resource.h>
+#include <MixedMenu.h>
 #include <thread>
 #include <shellapi.h>
 #include "WeaselTSF.h"
@@ -10,26 +11,28 @@
 static const DWORD LANGBARITEMSINK_COOKIE = 0x42424242;
 
 static void HMENU2ITfMenu(HMENU hMenu, ITfMenu* pTfMenu) {
-  /* NOTE: Only limited functions are supported */
-  int N = GetMenuItemCount(hMenu);
-  for (int i = 0; i < N; i++) {
-    MENUITEMINFO mii;
-    mii.cbSize = sizeof(MENUITEMINFO);
-    mii.fMask = MIIM_FTYPE | MIIM_ID | MIIM_STRING;
-    mii.dwTypeData = NULL;
-    if (GetMenuItemInfo(hMenu, i, TRUE, &mii)) {
-      UINT id = mii.wID;
-      if (mii.fType == MFT_SEPARATOR)
-        pTfMenu->AddMenuItem(id, TF_LBMENUF_SEPARATOR, NULL, NULL, NULL, 0,
-                             NULL);
-      else if (mii.fType == MFT_STRING) {
-        mii.dwTypeData = (LPWSTR)malloc(sizeof(WCHAR) * (mii.cch + 1));
-        mii.cch++;
-        if (GetMenuItemInfo(hMenu, i, TRUE, &mii))
-          pTfMenu->AddMenuItem(id, 0, NULL, NULL, mii.dwTypeData, mii.cch,
-                               NULL);
-        free(mii.dwTypeData);
-      }
+  for (int i = 0; i < GetMenuItemCount(hMenu); ++i) {
+    WCHAR label[256] = {};
+    MENUITEMINFOW item{};
+    item.cbSize = sizeof(item);
+    item.fMask = MIIM_FTYPE | MIIM_ID | MIIM_STRING | MIIM_SUBMENU | MIIM_STATE;
+    item.dwTypeData = label;
+    item.cch = _countof(label);
+    if (!GetMenuItemInfoW(hMenu, i, TRUE, &item))
+      continue;
+    DWORD flags = item.fType & MFT_SEPARATOR ? TF_LBMENUF_SEPARATOR : 0;
+    if (item.fState & MFS_CHECKED)
+      flags |= TF_LBMENUF_CHECKED;
+    ITfMenu* child = nullptr;
+    if (item.hSubMenu) {
+      flags |= TF_LBMENUF_SUBMENU;
+      item.wID = ID_WEASELTRAY_MIXED_MENU;
+    }
+    pTfMenu->AddMenuItem(item.wID, flags, nullptr, nullptr, label, item.cch,
+                         item.hSubMenu ? &child : nullptr);
+    if (child) {
+      HMENU2ITfMenu(item.hSubMenu, child);
+      child->Release();
     }
   }
 }
@@ -47,34 +50,6 @@ static LPCWSTR GetWeaselRegName() {
 static bool open(const std::wstring& path) {
   return (uintptr_t)ShellExecuteW(NULL, L"open", path.c_str(), NULL, NULL,
                                   SW_SHOWNORMAL) > 32;
-}
-
-static void UpdateRerankMenuItem(HMENU hMenu, LANGID langid, bool enabled) {
-  if (!hMenu)
-    return;
-  const wchar_t* label = nullptr;
-  if (langid == TEXTSERVICE_LANGID_HANS) {
-    label = enabled ? L"关闭重排模型 (&M)" : L"开启重排模型 (&M)";
-  } else if (langid == TEXTSERVICE_LANGID_HANT) {
-    label = enabled ? L"關閉重排模型 (&M)" : L"開啟重排模型 (&M)";
-  } else {
-    label = enabled ? L"Disable rerank model (&M)" : L"Enable rerank model (&M)";
-  }
-  if (!::ModifyMenuW(hMenu, ID_WEASELTRAY_TOGGLE_RERANK,
-                     MF_BYCOMMAND | MF_STRING, ID_WEASELTRAY_TOGGLE_RERANK,
-                     label)) {
-    const int count = ::GetMenuItemCount(hMenu);
-    int insert_pos = count >= 0 ? count : 0;
-    for (int i = 0; i < count; ++i) {
-      if (::GetMenuItemID(hMenu, i) == ID_WEASELTRAY_SYNC) {
-        insert_pos = i + 1;
-        break;
-      }
-    }
-    ::InsertMenuW(hMenu, static_cast<UINT>(insert_pos),
-                  MF_BYPOSITION | MF_STRING, ID_WEASELTRAY_TOGGLE_RERANK,
-                  label);
-  }
 }
 
 CLangBarItemButton::CLangBarItemButton(com_ptr<WeaselTSF> pTextService,
@@ -200,7 +175,7 @@ STDMETHODIMP CLangBarItemButton::OnClick(TfLBIClick click,
         menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP));
       }
       HMENU popupMenu = GetSubMenu(menu, 0);
-      UpdateRerankMenuItem(popupMenu, langid, _pTextService->_IsRerankEnabled());
+      UpdateMixedMenu(popupMenu, _pTextService->_MixedMode());
       UINT wID = TrackPopupMenuEx(
           popupMenu, TPM_NONOTIFY | TPM_RETURNCMD | TPM_HORPOSANIMATION, pt.x,
           pt.y, hwnd, NULL);
@@ -222,7 +197,7 @@ STDMETHODIMP CLangBarItemButton::InitMenu(ITfMenu* pMenu) {
     menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP));
   }
   HMENU popupMenu = GetSubMenu(menu, 0);
-  UpdateRerankMenuItem(popupMenu, langid, _pTextService->_IsRerankEnabled());
+  UpdateMixedMenu(popupMenu, _pTextService->_MixedMode());
   HMENU2ITfMenu(popupMenu, pMenu);
   DestroyMenu(menu);
   return S_OK;
@@ -330,8 +305,8 @@ std::wstring WeaselTSF::_GetRootDir() {
   return dir;
 }
 
-bool WeaselTSF::_IsRerankEnabled() {
-  return _EnsureServerConnected() && m_client.IsRerankEnabled();
+int WeaselTSF::_MixedMode() {
+  return _EnsureServerConnected() ? m_client.MixedMode() : 1;
 }
 
 void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
@@ -374,7 +349,9 @@ void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
     case ID_WEASELTRAY_FORUM:
       open(L"https://rime.im/discuss/");
       break;
-    case ID_WEASELTRAY_TOGGLE_RERANK:
+    case ID_WEASELTRAY_MIXED_CHINESE:
+    case ID_WEASELTRAY_MIXED_BALANCED:
+    case ID_WEASELTRAY_MIXED_ENGLISH:
       if (_EnsureServerConnected())
         m_client.TrayCommand(wID);
       break;

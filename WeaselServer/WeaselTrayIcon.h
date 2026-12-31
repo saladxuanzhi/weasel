@@ -64,6 +64,7 @@ class WeaselTrayIcon : public CSystemTray {
   WeaselTrayIcon(weasel::UI& ui);
 
   BOOL Create(HWND hTargetWnd);
+  HWND MenuTarget() const { return m_menu_target; }
 
   // Captures the tray-relevant state and posts a refresh request to the server
   // message thread. Never calls Shell_NotifyIcon itself.
@@ -72,8 +73,8 @@ class WeaselTrayIcon : public CSystemTray {
 
   // Runs on the server message thread (no g_api_mutex held).
   void ApplyRefresh();
-  void SetRerankEnabledCallback(std::function<bool()> cb) {
-    m_is_rerank_enabled = std::move(cb);
+  void SetMixedModeCallback(std::function<int()> cb) {
+    m_mixed_mode = std::move(cb);
   }
 
  protected:
@@ -86,6 +87,7 @@ class WeaselTrayIcon : public CSystemTray {
   WeaselTrayMode m_mode;
   std::wstring m_schema_zhung_icon;
   std::wstring m_schema_ascii_icon;
+  HWND m_menu_target = nullptr;
   bool m_disabled;
 
   // Guarded by m_state_mutex.
@@ -95,5 +97,5 @@ class WeaselTrayIcon : public CSystemTray {
   WeaselTrayIconState m_pending_state;
   std::mutex m_state_mutex;
   std::condition_variable m_state_cv;
-  std::function<bool()> m_is_rerank_enabled;
+  std::function<int()> m_mixed_mode;
 };

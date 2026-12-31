@@ -294,6 +294,9 @@
     <ClCompile Include="VerticalLayout.cpp" />
     <ClCompile Include="VHorizontalLayout.cpp" />
     <ClCompile Include="WeaselPanel.cpp" />
+    <ClCompile Include="WeaselEmojiPanel.cpp" />
+    <ClInclude Include="EmojiCatalog.h" />
+    <ClInclude Include="..\include\WeaselEmojiPanel.h" />
     <ClCompile Include="WeaselUI.cpp" />
   </ItemGroup>
   <ItemGroup>

@@ -31,6 +31,51 @@ Rime 先显示候选。知意和通变分别在后台计算，先完成的结果
 - **可调高亮条宽度**：通过 `mark_bar_weight` 调整。保留本分支图标。
 - **DLL 随安装包提供**：自动安装匹配服务端架构的运行库，无需单独下载。
 
+## 中英文混输
+
+在中文模式下直接连打。默认从 3 个字母开始识别，最多处理 64 个字母。停键 35 毫秒后在后台查词，保留一个最优混合句。英文前缀可提供多个补全。
+
+| 连打 | 示例候选 |
+| --- | --- |
+| `woyongpython` | 我用 Python |
+| `zhegeAPIyoubug` | 这个 API 有 bug |
+| `bangwoxieyigesql` | 帮我写一个 SQL |
+| `pyt` | Python、PyTorch |
+
+托盘和语言栏右键 → **混输策略**。选项直接读写用户目录 `weasel.custom.yaml` 的 `patch` 下的 `mixed_input/mode`，写入成功后下次输入生效，无需重新部署。手动修改该项后可重新打开菜单读取。上文重排仍由原配置控制。
+
+| 菜单 | 配置值 | 排序 |
+| --- | --- | --- |
+| 中文优先 | `chinese_first` | 混输候选默认放第三位 |
+| 智能平衡 | `balanced` | 默认策略。根据拼音歧义、英文上文和术语置信度决定位置 |
+| 英文优先 | `english_first` | 优先显示匹配的英文和混合句 |
+
+首次使用需更新配套的服务端、TSF 和 `weasel_p2c.dll`，合并[配置示例](weasel-neural/rime-config/weasel.custom.example.yaml)，重新部署并重启服务。若应用在 `app_options` 中设置了 `ascii_mode: true`，先切到中文。菜单写回支持常规块状 YAML，遇到重复或无法识别的策略值会拒绝修改。
+
+- 混输使用本地词表、拼音切分及可选的章句模型。未收录的词和长句可能切分不准。`mixed_input/auto_space` 控制同一条候选内的中英文间距。
+- `mixed_input/protect_identifiers` 按常见分隔符和命令识别 `user_name`、`https://`、`main.cpp`、`git status` 等，触发时直接提交前缀，后续字符直通至空格或离开当前输入。
+- 默认在用户目录 `mixed_choices.tsv` 保存短字母输入和选中的混输候选，用于下次排序与补全。可将 `mixed_input/learn_choices` 设为 `false` 关闭，退出服务后可删除该文件。其他配置更改需重新部署并重启服务。
+
+## 独立表情面板
+
+按 **Ctrl + Shift + E** 或从小狼毫托盘菜单打开面板。已有拼音会转入搜索框并清空原组合，Esc 关闭后不恢复这段拼音。推荐先开面板，再输入关键词。
+
+- 输入 `xixi`、`xx` 或用 Ctrl + V 粘贴「嘻嘻」，可以找到 😁。搜索覆盖表情、颜文字和特殊符号。
+- 按 Tab 切换标签，点击分类标题或右侧箭头选择子类。用方向键浏览，按空格、回车或单击上屏。
+- 默认选完关闭。设 `emoji_panel/close_on_commit: false` 可连续选择。没有活动输入法会话时，托盘入口支持鼠标选择和 Unicode 模拟输入。
+- 最近使用保存在用户目录的 `emoji_recent.tsv`。将 `emoji_panel/max_recent` 设为 0 可停止读写，清除旧记录需删除该文件。
+- 在雾凇方案中移除 `engine/filters` 下的 `simplifier@emoji` 和对应的 `emoji` 开关，再重新部署，避免表情占用主候选位。保留 OpenCC 数据供关键词生成使用。
+
+## 本地错拼纠正
+
+使用同版本的 `weasel_p2c.dll` 和含章·通变模型。默认停键 60 ms 后检查 4～24 个小写字母，纠错项排在第 2 位。输入 `migntian` 时可看到「明天」和注释 `ming'tian`。星标与注释不会上屏。若候选已存在，保留词库位置。
+
+纠错覆盖一次换位、替换、多键或漏键。先在雾凇 4 万条常见拼音中查找，多个结果再由通变批量打分，有上文时可叠加章句分。完整拼音一般跳过，另有一小组高频词漏掉介音 u 的例外。长句仍走原有通变生成。词表外的短语不保证能纠正。
+
+选择偏好沿用 `p2c_choices.tsv`。启用 `p2c/learn_choices` 时，回车原样上屏的错拼串在本次服务运行期间免纠，最多保留 256 条。开关和阈值见[配置示例](weasel-neural/rime-config/weasel.custom.example.yaml)。
+
+构建时直接使用已生成的数据。更新数据时将青简源码、雾凇用户目录放在仓库旁，分别命名为 `qingjian` 和 `Rime-config`。安装 PyYAML 和 pypinyin 后运行 `python tools/build-emoji-data.py` 和 `python tools/build-correction-data.py`。表情中文名和关键词来自青简整理的 Unicode CLDR，见 [Unicode 许可](output/COPYING-unicode.txt)。
+
 ## 配置上文选词
 
 把知意模型的 `config.json`、`unified_vocab.json`、`tokenizer.json` 和
@@ -47,13 +92,14 @@ patch:
   zhiyi/weight: 1.0
   zhiyi/debounce_ms: 8
   zhiyi/candidate_limit: 16
+  zhiyi/multi_candidate_limit: 12
   zhiyi/diagnostics: false
   trigram/enabled: true
   trigram/weight: 0.6
 ```
 
 - 单字重排需要上文和至少两个可比较的汉字。没有上文时保留 Rime 顺序。`p2c/min_keys` 只限制通变生成。
-- `candidate_limit` 控制单字向后查找的范围，最多 32 项。设为 2 可只看当前页。后页字胜出时临时加在首位，原页候选完整保留。
+- 有上文且未分段时，单字和 2～4 音节分别按 `candidate_limit` 和 `multi_candidate_limit` 跨页查找。上限含当前页，最多 32 项。设为 2 可只看当前页。后页胜出项临时插入第一个等长中文候选的位置，原页候选完整保留，显示数量可能多一项。
 - 知意分数、章句分数、Rime 原始位置和 Lua 已学偏好共同影响顺序。若只想用上文选词，可关闭 `p2c/enabled`。
 - TSF 读取光标前最多 64 个 UTF-16 单元。空快照会清掉服务端历史回退。TSF 识别出密码或隐私输入范围后，服务端暂停模型调度，清除该会话的待处理结果。模型只在本机推理。
 - 打开 `diagnostics` 可查看上文长度、可评分候选数、返回分数个数和胜出位置。诊断项不输出输入原文。排查后建议关闭。

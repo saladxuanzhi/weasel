@@ -423,6 +423,7 @@ void ServerImpl::HandlePipeMessage(PipeMessage pipe_msg, _Resp resp) {
   PIPE_MSG_HANDLE(WEASEL_IPC_TRAY_COMMAND, OnCommand);
   PIPE_MSG_HANDLE(WEASEL_IPC_FETCH_CONTEXT, OnFetchContext);
   PIPE_MSG_HANDLE(WEASEL_IPC_UPDATE_SURROUNDING_TEXT, OnUpdateSurroundingText);
+  PIPE_MSG_HANDLE(WEASEL_IPC_QUERY_MIXED_MODE, OnQueryRerank);
   PIPE_MSG_HANDLE(WEASEL_IPC_QUERY_RERANK, OnQueryRerank);
   END_MAP_PIPE_MSG_HANDLE(result);
 
@@ -523,6 +524,8 @@ DWORD ServerImpl::OnQueryRerank(WEASEL_IPC_COMMAND uMsg,
                                 DWORD lParam) {
   if (!m_pRequestHandler)
     return 0;
+  if (uMsg == WEASEL_IPC_QUERY_MIXED_MODE)
+    return m_pRequestHandler->MixedMode() + 1;
   return m_pRequestHandler->IsRerankEnabled() ? 1 : 0;
 }
 

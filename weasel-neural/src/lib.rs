@@ -1,12 +1,13 @@
 //! 小狼毫的「含章·通变」P2C 本地整句生成组件。
 //!
-//! 只做一件事：给一段拼音，让模型直接造出整句候选。不含候选重排（那是第二期），
-//! 不依赖青简的 Engine / 词库 / 学习数据。
+//! 支持整句生成、上文重排、拼音纠错和本地中英文混输。
 //!
 //! 两层接口：
 //! - [`HanZhangP2c`]：给 Rust 侧用的安全封装
 //! - 底部的 `extern "C"` 函数：给 weasel（C++）用的 C ABI，见 `include/p2c.h`
 
+mod correction;
+mod mixed;
 mod device;
 pub mod error;
 pub mod format;

@@ -3,7 +3,10 @@
 #include <P2cEngine.h>
 #include <WeaselIPC.h>
 #include <WeaselUI.h>
+#include <WeaselEmojiPanel.h>
+#include <MixedLiteral.h>
 #include <map>
+#include <set>
 #include <string>
 #include <mutex>
 #include <atomic>
@@ -76,7 +79,10 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   virtual void FetchContext(WeaselSessionId ipc_id, EatLine eat);
   virtual void UpdateSurroundingText(LPWSTR buffer, WeaselSessionId ipc_id);
   bool IsRerankEnabled() const override { return m_rerank_enabled.load(); }
-  bool ToggleRerankEnabled();
+  int MixedMode() override;
+  bool SetMixedMode(int mode);
+  bool CreateEmojiPanel() { return m_emoji.Create(); }
+  bool OpenTrayEmojiPanel();
 
   void OnUpdateUI(std::function<void()> const& cb);
   // 异步模型结果就绪后，由服务端消息线程调用，重画当前会话的候选窗口。
@@ -91,7 +97,8 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   void _LoadAppInlinePreeditSet(WeaselSessionId ipc_id,
                                 bool ignore_app_name = false);
   bool _ShowMessage(weasel::Context& ctx, weasel::Status& status);
-  bool _Respond(WeaselSessionId ipc_id, EatLine eat, bool include_commit = true);
+  bool _Respond(WeaselSessionId ipc_id, EatLine eat, bool include_commit = true,
+                const std::string& raw_enter = {});
   void _ReadClientInfo(WeaselSessionId ipc_id, LPWSTR buffer);
   void _GetCandidateInfo(weasel::CandidateInfo& cinfo, RimeContext& ctx);
   void _GetStatus(weasel::Status& stat,
@@ -116,6 +123,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
     std::string identity;   // 原始输入、已确认前缀及剩余拼音
     std::wstring prefix;    // 提交生成项时原样保留
     std::string keys;       // 尚未选定部分的拼音
+    std::vector<std::wstring> mixed_texts;
     std::wstring top_text;  // 模型给的首选，选中时直接上屏
     std::wstring commit_text;  // 待上屏，_Respond 会取走
     std::string last_comp_key;  // 当前组合键，用于判断输入是否变化
@@ -123,6 +131,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
     bool private_input = false;
     bool generation_consumed = false;
     bool frozen = false;
+    weasel::mixed::Literal literal;
     weasel::CandidateInfo displayed;
     std::string surrounding_before;
     std::string last_committed;
@@ -140,6 +149,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   void _P2cClear(WeaselSessionId ipc_id);
   void _P2cInvalidate(WeaselSessionId ipc_id);
   bool _P2cSelectCandidate(size_t visual, WeaselSessionId ipc_id);
+  int _MixedLiteral(const weasel::KeyEvent& event, WeaselSessionId ipc_id, EatLine eat);
   bool _P2cSelectionKey(const weasel::KeyEvent& keyEvent, WeaselSessionId ipc_id);
   void _P2cInject(WeaselSessionId ipc_id, weasel::CandidateInfo& cinfo);
   // 当前输入是否正等着模型的结果（决定要不要告诉 TSF 过一会儿再来取）
@@ -163,6 +173,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   }
 
   AppOptionsByAppName m_app_options;
+  weasel::WeaselEmojiPanel m_emoji;
   weasel::UI* m_ui;  // reference
   DWORD m_active_session;
   bool m_disabled;
@@ -194,6 +205,13 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   std::mutex m_p2c_mutex;
   std::function<void()> m_ui_refresh;
   bool m_p2c_enabled = false;
+  std::mutex m_mode_mutex;
+  std::atomic<int> m_mode{1};
+  int m_deployed_mode = 1;
+  bool m_mixed_learn = false;
+  bool m_mixed_completion = false;
+  bool m_mixed_identifiers = false;
+  weasel::P2cChoiceMemory m_mixed_memory;
   bool m_p2c_prefer_generated = false;
   int m_p2c_position = 0;
   bool m_p2c_show_source = false;
@@ -203,6 +221,11 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   bool m_zhiyi_enabled = true;
   bool m_zhiyi_diagnostics = false;
   int m_zhiyi_limit = 16;
+  int m_multi_limit = 12;
+  int m_correct_position = 2;
+  bool m_correct_promote = false;
+  bool m_correct_hint = true;
+  std::set<std::string> m_raw_exceptions;
   double m_zhiyi_weight = 1.0;
   std::atomic<bool> m_rerank_enabled{true};
   unsigned long long m_p2c_commit_seq = 0;
