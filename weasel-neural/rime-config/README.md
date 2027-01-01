@@ -11,7 +11,7 @@
 
 混输需使用同一版本的服务端、TSF 和推理 DLL。在中文模式下试打 `woyongpython`。右键“混输策略”直接更新用户目录 `weasel.custom.yaml` 中的 `mixed_input/mode`，可选 `chinese_first`、`balanced` 或 `english_first`。切换后下一次输入生效。[配置说明](../../README.md#中英文混输)
 
-独立表情面板默认按 Ctrl + Shift + E 唤起。若原方案仍有内联表情，请在 `rime_ice.schema.yaml` 移除 `simplifier@emoji` 滤镜及对应的 emoji 开关。仅修改 reset 不能阻止旧状态恢复。更新雾凇后需复查这两处。错拼纠正依赖匹配版本的推理 DLL 和通变模型。
+独立表情面板可从托盘打开。将 `emoji_panel/hotkey` 设为 `"Control+Shift+E"` 可启用快捷键，留空或省略则关闭快捷键。若原方案仍有内联表情，请在 `rime_ice.schema.yaml` 移除 `simplifier@emoji` 滤镜及对应的 emoji 开关。仅修改 reset 不能阻止旧状态恢复。更新雾凇后需复查这两处。错拼纠正依赖匹配版本的推理 DLL 和通变模型。
 
 本仓库不提供模型权重下载。请到 [青简项目](https://github.com/qingjian-team/qingjian) 查阅获取方式。
 模型仍需放入安装目录或用户目录。文件名为 hanzhang-tongbian-small.qjm。

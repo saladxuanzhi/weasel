@@ -44,7 +44,8 @@ patch:
   correction/promote_when_broken: false
   correction/show_corrected_pinyin: true
   emoji_panel/enabled: true
-  emoji_panel/hotkey: "Control+Shift+E"
+  # 填写 "Control+Shift+E" 可启用快捷键，留空或省略则关闭快捷键。
+  emoji_panel/hotkey: ""
   emoji_panel/close_on_commit: true
   emoji_panel/columns: 6
   emoji_panel/default_tab: recent

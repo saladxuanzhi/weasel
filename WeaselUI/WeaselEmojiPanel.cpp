@@ -96,6 +96,7 @@ struct WeaselEmojiPanel::Impl {
   EmojiCatalog catalog;
   std::vector<size_t> visible;
   int tab = 0, selected = 0, hover = -1;
+  bool hasKaomoji = false;
   int grid = 180, step = 52, viewport = height - grid - 8;
   struct Group {
     std::wstring title;
@@ -113,8 +114,10 @@ struct WeaselEmojiPanel::Impl {
   ID2D1HwndRenderTarget* rt = nullptr;
   ID2D1SolidColorBrush* brush = nullptr;
   IDWriteFactory* write = nullptr;
-  std::map<int, IDWriteTextFormat*> fonts;
-  using LayoutKey = std::tuple<std::wstring, int, float, float, bool>;
+  enum class Typeface { UI, Emoji, Kaomoji };
+  using FontKey = std::pair<Typeface, int>;
+  std::map<FontKey, IDWriteTextFormat*> fonts;
+  using LayoutKey = std::tuple<std::wstring, FontKey, float, float, bool>;
   struct CachedLayout {
     IDWriteTextLayout* text = nullptr;
     D2D1_POINT_2F inkOffset{};
@@ -154,9 +157,7 @@ struct WeaselEmojiPanel::Impl {
       catalog.ReadRecent(decode(bytes.data(), int(bytes.size())), opts.limit);
   }
   int cols() const {
-    if (tab == 2 && query.empty())
-      return 3;
-    if (!visible.empty() && catalog.entries[visible.front()].tab == 2)
+    if (hasKaomoji)
       return 3;
     return opts.columns;
   }
@@ -169,7 +170,7 @@ struct WeaselEmojiPanel::Impl {
       ++index;
     return index;
   }
-  int labelWidth() const { return tab == 2 ? 50 : 72; }
+  int labelWidth() const { return tab == 1 ? 38 : tab == 2 ? 50 : 72; }
   int labelCount() const { return (width - 90) / labelWidth(); }
   void followGroup() {
     if (categories) {
@@ -255,7 +256,8 @@ struct WeaselEmojiPanel::Impl {
     stopDrag();
     grid = categories ? 86 : 180;
     viewport = height - grid - 8;
-    step = categories && tab == 2 ? 36 : 52;
+    hasKaomoji = categories && tab == 2;
+    step = hasKaomoji ? 36 : 52;
     groups.clear();
     visible.clear();
     contentHeight = firstLabel = 0;
@@ -278,6 +280,13 @@ struct WeaselEmojiPanel::Impl {
         contentHeight = std::max(contentHeight, groups.back().top + viewport);
     } else {
       visible = catalog.Filter(tab, L"", query);
+      hasKaomoji = std::any_of(visible.begin(), visible.end(), [&](size_t i) {
+        return catalog.entries[i].tab == 2;
+      });
+      if (hasKaomoji &&
+          std::all_of(visible.begin(), visible.end(),
+                      [&](size_t i) { return catalog.entries[i].tab == 2; }))
+        step = 36;
       groups.push_back({L"", 0, total(), 0, 0});
       contentHeight = (total() + cols() - 1) / cols() * step;
     }
@@ -528,6 +537,97 @@ struct WeaselEmojiPanel::Impl {
       choose(true);
     }
   }
+  // Draw the category strip without depending on color emoji font fallback.
+  void categoryIcon(const std::wstring& title, float x, float y, UINT color) {
+    brush->SetColor(ColorF(color));
+    auto line = [&](float a, float b, float c, float d) {
+      rt->DrawLine(D2D1::Point2F(x + a, y + b), D2D1::Point2F(x + c, y + d),
+                   brush, 1.15f);
+    };
+    auto ring = [&](float a, float b, float r) {
+      rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(x + a, y + b), r, r), brush,
+                      1.1f);
+    };
+    auto dot = [&](float a, float b, float r) {
+      rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x + a, y + b), r, r), brush);
+    };
+    if (title == L"最近") {
+      ring(0, 0, 7);
+      line(0, -5, 0, 0);
+      line(0, 0, 4, 2);
+    } else if (title == L"常用") {
+      // Heart
+      for (float side : {-1.f, 1.f}) {
+        line(0, -4, side * 3, -6.5f);
+        line(side * 3, -6.5f, side * 6, -6);
+        line(side * 6, -6, side * 8, -3);
+        line(side * 8, -3, side * 7, 0);
+        line(side * 7, 0, 0, 7);
+      }
+    } else if (title == L"笑脸") {
+      ring(0, 0, 7.5f);
+      dot(-2.5f, -2, 1.2f);
+      dot(2.5f, -2, 1.2f);
+      line(-4, 1, 4, 1);
+      line(-4, 1, -2, 4);
+      line(4, 1, 2, 4);
+      line(-2, 4, 2, 4);
+    } else if (title == L"人物") {
+      ring(0, -3.5f, 3.6f);
+      rt->DrawRoundedRectangle(
+          D2D1::RoundedRect(D2D1::RectF(x - 7, y + 2, x + 7, y + 7), 2.5f,
+                            2.5f),
+          brush, 1.15f);
+    } else if (title == L"动物自然") {
+      ring(0, 3, 4);
+      dot(-6, -1, 1.7f);
+      dot(-2.3f, -5, 1.8f);
+      dot(2.3f, -5, 1.8f);
+      dot(6, -1, 1.7f);
+    } else if (title == L"食物") {
+      line(-7, 1, 5, -7);
+      line(-7, 1, 7, 7);
+      line(5, -7, 7, 7);
+      line(2, -5, 4, 5);
+      dot(0, 0, 1.3f);
+      dot(2, 3, 1);
+    } else if (title == L"旅行地点") {
+      rt->DrawRoundedRectangle(
+          D2D1::RoundedRect(D2D1::RectF(x - 8, y - 1, x + 8, y + 4), 2, 2),
+          brush, 1.1f);
+      line(-5, -1, -2, -5);
+      line(-2, -5, 4, -5);
+      line(4, -5, 6, -1);
+      line(1, -5, 1, -1);
+      dot(-4, 4, 2);
+      dot(4, 4, 2);
+    } else if (title == L"活动") {
+      ring(0, -3, 5);
+      line(-1, 2, 1, 2);
+      line(0, 2, 0, 6);
+      line(0, 6, -4, 8);
+      line(2, -6, 3, -4);
+    } else if (title == L"物品") {
+      ring(0, -3, 5);
+      line(-2, 2, -2, 5);
+      line(2, 2, 2, 5);
+      line(-3, 5, 3, 5);
+      line(-2, 7, 2, 7);
+    } else if (title == L"标志") {
+      line(0, -8, -8, 6);
+      line(0, -8, 8, 6);
+      line(-8, 6, 8, 6);
+      line(0, -3, 0, 1);
+      dot(0, 3.5f, .9f);
+    } else if (title == L"旗帜") {
+      line(-5, 8, -5, -7);
+      line(-5, -7, 7, -3);
+      line(7, -3, -5, 1);
+    } else {
+      for (float dx : {-5.f, 0.f, 5.f})
+        dot(dx, 0, 1.3f);
+    }
+  }
   void draw() {
     if (!factory &&
         FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &factory)))
@@ -566,12 +666,15 @@ struct WeaselEmojiPanel::Impl {
     };
     auto label = [&](const std::wstring& value, float x, float y, float w,
                      float h, int size, UINT color, bool center = true,
-                     bool emoji = false, bool centerInk = false) {
-      auto& f = fonts[emoji ? -size : size];
+                     Typeface face = Typeface::UI, bool centerInk = false) {
+      const FontKey fontKey{face, size};
+      auto& f = fonts[fontKey];
       if (!f) {
         if (FAILED(write->CreateTextFormat(
-                emoji ? L"Segoe UI Emoji" : L"Microsoft YaHei UI", nullptr,
-                DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                face == Typeface::Emoji     ? L"Segoe UI Emoji"
+                : face == Typeface::Kaomoji ? L"Segoe UI"
+                                            : L"Microsoft YaHei UI",
+                nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL, float(size), L"zh-CN", &f)))
           return;
         f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -581,7 +684,7 @@ struct WeaselEmojiPanel::Impl {
       // when the user browses the entire symbol catalog.
       if (layouts.size() >= 384)
         clearLayouts();
-      auto& cached = layouts[{value, emoji ? -size : size, w, h, center}];
+      auto& cached = layouts[{value, fontKey, w, h, center}];
       auto& layout = cached.text;
       if (!layout) {
         if (FAILED(write->CreateTextLayout(value.data(), UINT32(value.size()),
@@ -589,11 +692,22 @@ struct WeaselEmojiPanel::Impl {
           return;
         layout->SetTextAlignment(center ? DWRITE_TEXT_ALIGNMENT_CENTER
                                         : DWRITE_TEXT_ALIGNMENT_LEADING);
+        // Keep a common size for all faces except those wider than the card.
+        if (face == Typeface::Kaomoji) {
+          DWRITE_TEXT_METRICS metrics{};
+          if (SUCCEEDED(layout->GetMetrics(&metrics)) &&
+              metrics.widthIncludingTrailingWhitespace > w) {
+            const float fit =
+                size * w / metrics.widthIncludingTrailingWhitespace;
+            layout->SetFontSize(fit,
+                                DWRITE_TEXT_RANGE{0, UINT32(value.size())});
+          }
+        }
         // Full-width punctuation often has asymmetric side bearings.
         DWRITE_OVERHANG_METRICS ink{};
         if (center && SUCCEEDED(layout->GetOverhangMetrics(&ink))) {
-          cached.inkOffset = Point2F((ink.left - ink.right) / 2,
-                                      (ink.top - ink.bottom) / 2);
+          cached.inkOffset =
+              Point2F((ink.left - ink.right) / 2, (ink.top - ink.bottom) / 2);
         }
       }
       brush->SetColor(ColorF(color));
@@ -601,7 +715,8 @@ struct WeaselEmojiPanel::Impl {
       if (centerInk) {
         origin.x += cached.inkOffset.x;
         origin.y += cached.inkOffset.y;
-        rt->PushAxisAlignedClip(RectF(x, y, x + w, y + h), D2D1_ANTIALIAS_MODE_ALIASED);
+        rt->PushAxisAlignedClip(RectF(x, y, x + w, y + h),
+                                D2D1_ANTIALIAS_MODE_ALIASED);
       }
       rt->DrawTextLayout(
           origin, layout, brush,
@@ -616,7 +731,8 @@ struct WeaselEmojiPanel::Impl {
     std::wstring hotkey(opts.hotkey.begin(), opts.hotkey.end());
     if (hotkey.find(L"Control+") == 0)
       hotkey.replace(0, 7, L"Ctrl");
-    label(hotkey, 86, 2, 210, 30, 11, muted, false);
+    if (!hotkey.empty())
+      label(hotkey, 86, 2, 210, 30, 11, muted, false);
     brush->SetColor(ColorF(fg));
     auto line = [&](float x, float y, float u, float v) {
       rt->DrawLine(Point2F(x, y), Point2F(u, v), brush, 1.15f);
@@ -635,8 +751,12 @@ struct WeaselEmojiPanel::Impl {
         if (index >= int(groups.size()))
           break;
         float left = float(62 + slot * labelWidth());
-        label(groups[index].title, left, 34, labelWidth(), 44, 13,
-              index == active ? fg : muted);
+        const auto& title = groups[index].title;
+        if (tab == 1 || title == L"最近")
+          categoryIcon(title, left + labelWidth() / 2, 56, fg);
+        else
+          label(title, left, 34, labelWidth(), 44, 13,
+                index == active ? fg : muted);
         if (index == active)
           box(left + labelWidth() / 2 - 9, 76, 18, 3, accent, 1.5f);
       }
@@ -721,19 +841,29 @@ struct WeaselEmojiPanel::Impl {
         float y = grid + group.itemsTop + offset / columns * step - scroll;
         if (y >= grid + viewport)
           break;
+        auto& item = catalog.entries[visible[i]];
+        if (item.tab == 2) {
+          // Leave six DIPs between cards. A narrow lower edge suggests depth.
+          const float cardWidth = cell - 6, cardHeight = step - 6;
+          box(x + 3, y + 4.2f, cardWidth, cardHeight,
+              dark ? 0x1e1e1e : 0xd3d3d3, 4);
+          box(x + 3, y + 3, cardWidth, cardHeight,
+              i == hover ? (dark ? 0x303030 : 0xe4e4e4) : surface, 4);
+          if (keyboardFocus && i == selected)
+            box(x + 4, y + 4, cardWidth - 2, cardHeight - 2, fg, 4, 2);
+          label(item.text, x + 7, y + 3, cell - 14, cardHeight, 12, fg, true,
+                Typeface::Kaomoji, true);
+          continue;
+        }
         if (i == hover)
           box(x + 2, y + 2, cell - 4, step - 4, dark ? 0x303030 : 0xe4e4e4);
         else if (categories && tab != 1)
           box(x + 2, y + 2, cell - 4, step - 4, surface);
         if (keyboardFocus && i == selected)
           box(x + 3, y + 3, cell - 6, step - 6, fg, 5, 2);
-        auto& item = catalog.entries[visible[i]];
-        int size = item.tab == 1 ? 28
-                   : item.tab == 2
-                       ? std::clamp(int(cell / (item.text.size() + 1)), 10, 18)
-                   : item.text.size() > 3 ? 14
-                                          : 21;
-        label(item.text, x, y, cell, step, size, fg, true, item.tab == 1, item.tab == 3);
+        int size = item.tab == 1 ? 28 : item.text.size() > 3 ? 14 : 21;
+        label(item.text, x, y, cell, step, size, fg, true,
+              item.tab == 1 ? Typeface::Emoji : Typeface::UI, item.tab == 3);
       }
     }
     rt->PopAxisAlignedClip();
@@ -746,7 +876,8 @@ struct WeaselEmojiPanel::Impl {
       const auto& item = catalog.entries[visible[focus]];
       const bool symbol = item.tab == 3;
       const auto& name = symbol ? item.text : item.name;
-      float w = std::clamp(16.f + (symbol ? 16 : 13) * name.size(), 32.f, 272.f);
+      float w =
+          std::clamp(16.f + (symbol ? 16 : 13) * name.size(), 32.f, 272.f);
       float x = std::clamp(
           margin + ((focus - groupFor(focus).first) % columns + .5f) * cell -
               w / 2,
@@ -755,7 +886,8 @@ struct WeaselEmojiPanel::Impl {
       y = y + step + 33 < height ? y + step : y - 31;
       box(x, y + 1, w, 28, dark ? 0x141414 : 0xd2d2d2);
       box(x, y, w, 28, surface);
-      label(name, x, y, w, 28, symbol ? 16 : 13, fg, true, false, symbol);
+      label(name, x, y, w, 28, symbol ? 16 : 13, fg, true, Typeface::UI,
+            symbol);
     }
     if (FAILED(rt->EndDraw())) {
       release(brush);
@@ -957,6 +1089,10 @@ void WeaselEmojiPanel::Configure(Options options) {
   if (impl->config.limit != options.limit ||
       impl->config.history != options.history)
     impl->catalog = EmojiCatalog{};
+  if (options.hotkey.find("Ctrl+") == 0)
+    options.hotkey.replace(0, 5, "Control+");
+  if (options.hotkey.find_first_not_of(" \t") == std::string::npos)
+    options.hotkey.clear();
   impl->config = std::move(options);
 }
 void WeaselEmojiPanel::Focus(DWORD session, bool active) {
@@ -984,7 +1120,8 @@ void WeaselEmojiPanel::Anchor(DWORD session, RECT rect) {
 }
 bool WeaselEmojiPanel::IsHotkey(int code, int mask) {
   std::lock_guard lock(impl->mutex);
-  if (!impl->config.enabled || !impl->hwnd || code < 32 || code > 126 ||
+  if (!impl->config.enabled || impl->config.hotkey.empty() || !impl->hwnd ||
+      code < 32 || code > 126 ||
       (mask & ibus::RELEASE_MASK))
     return false;
   std::string hotkey;

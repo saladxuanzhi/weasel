@@ -2247,7 +2247,7 @@ kaomoji	忧伤	(T_T)	哭	哭 忧伤 难过 颜文字	k ku nanguo ng yanwenzi you
 kaomoji	忧伤	(；_；)	哭	哭 忧伤 难过 颜文字	k ku nanguo ng yanwenzi youshang ys ywz	k ku
 kaomoji	忧伤	(╥_╥)	哭	哭 忧伤 难过 颜文字	k ku nanguo ng yanwenzi youshang ys ywz	k ku
 kaomoji	忧伤	(ಥ_ಥ)	哭	哭 忧伤 难过 颜文字	k ku nanguo ng yanwenzi youshang ys ywz	k ku
-kaomoji	忧伤	(｡•́︿•̀｡)	委屈	委屈 忧伤 颜文字	weiqu wq yanwenzi youshang ys ywz	weiqu wq
+kaomoji	忧伤	(｡•́︿•̀｡)	委屈	委屈 忧伤 难过 颜文字	nanguo ng weiqu wq yanwenzi youshang ys ywz	weiqu wq
 kaomoji	忧伤	(；︿；)	委屈	委屈 忧伤 颜文字	weiqu wq yanwenzi youshang ys ywz	weiqu wq
 kaomoji	忧伤	(╯︵╰)	委屈	委屈 忧伤 颜文字	weiqu wq yanwenzi youshang ys ywz	weiqu wq
 kaomoji	忧伤	(つ﹏⊂)	委屈	委屈 忧伤 颜文字	weiqu wq yanwenzi youshang ys ywz	weiqu wq
@@ -2296,7 +2296,7 @@ kaomoji	问候	(人´∀｀)	谢谢	感谢 谢谢 问候 颜文字	ganxie gx wen
 kaomoji	问候	(人・ω・)	谢谢	感谢 谢谢 问候 颜文字	ganxie gx wenhou wh xiexie xx yanwenzi ywz	xiexie xx
 kaomoji	问候	(人⌒▽⌒)	谢谢	感谢 谢谢 问候 颜文字	ganxie gx wenhou wh xiexie xx yanwenzi ywz	xiexie xx
 kaomoji	问候	(ง＾▽＾)ง	加油	加油 问候 颜文字	jiayou jy wenhou wh yanwenzi ywz	jiayou jy
-kaomoji	问候	(ง •̀_•́)ง	加油	加油 问候 颜文字	jiayou jy wenhou wh yanwenzi ywz	jiayou jy
+kaomoji	问候	(ง •̀_•́)ง	加油	加油 愤怒 生气 问候 颜文字	fennu fn jiayou jy shengqi sq wenhou wh yanwenzi ywz	jiayou jy
 kaomoji	问候	٩(＾▽＾)و	加油	加油 问候 颜文字	jiayou jy wenhou wh yanwenzi ywz	jiayou jy
 kaomoji	问候	٩(・ω・)و	加油	加油 问候 颜文字	jiayou jy wenhou wh yanwenzi ywz	jiayou jy
 kaomoji	开心	v(＾▽＾)v	耶	开心 耶 胜利 颜文字	kaixin kx shengli sl y yanwenzi ye ywz	y ye
@@ -2305,7 +2305,7 @@ kaomoji	开心	v(・ω・)v	耶	开心 耶 胜利 颜文字	kaixin kx shengli sl
 kaomoji	开心	(≧▽≦)v	耶	开心 耶 胜利 颜文字	kaixin kx shengli sl y yanwenzi ye ywz	y ye
 kaomoji	无语	(－_－) zzZ	困	困 无语 颜文字	k kun wuyu wy yanwenzi ywz	k kun
 kaomoji	无语	(￣o￣) zZ	困	困 无语 颜文字	k kun wuyu wy yanwenzi ywz	k kun
-kaomoji	无语	(－ω－) zzZ	困	困 无语 颜文字	k kun wuyu wy yanwenzi ywz	k kun
+kaomoji	无语	(－ω－) zzZ	困	困 无语 晚安 睡觉 颜文字	k kun shuijiao sj wa wanan wuyu wy yanwenzi ywz	k kun
 kaomoji	无语	(∪｡∪) zzZ	困	困 无语 颜文字	k kun wuyu wy yanwenzi ywz	k kun
 kaomoji	卖萌	(=＾･ω･＾=)	猫咪	卖萌 猫咪 颜文字	maimeng maomi mm yanwenzi ywz	maomi mm
 kaomoji	卖萌	(=^･ω･^=)	猫咪	卖萌 猫咪 颜文字	maimeng maomi mm yanwenzi ywz	maomi mm
@@ -2315,6 +2315,164 @@ kaomoji	无语	¯\_(ツ)_/¯	摊手	摊手 无奈 无语 颜文字	tanshou ts wn
 kaomoji	无语	┐(￣_￣)┌	摊手	摊手 无奈 无语 颜文字	tanshou ts wn wunai wuyu wy yanwenzi ywz	tanshou ts
 kaomoji	无语	┐(・_・)┌	摊手	摊手 无奈 无语 颜文字	tanshou ts wn wunai wuyu wy yanwenzi ywz	tanshou ts
 kaomoji	无语	╮(￣▽￣)╭	摊手	摊手 无奈 无语 颜文字	tanshou ts wn wunai wuyu wy yanwenzi ywz	tanshou ts
+kaomoji	开心	(❁´◡`❁)	笑脸	开心 笑脸 颜文字	kaixin kx xiaolian xl yanwenzi ywz	xiaolian xl
+kaomoji	开心	(●'◡'●)	笑脸	开心 笑脸 颜文字	kaixin kx xiaolian xl yanwenzi ywz	xiaolian xl
+kaomoji	开心	(✿◠‿◠)	笑脸	开心 笑脸 颜文字	kaixin kx xiaolian xl yanwenzi ywz	xiaolian xl
+kaomoji	开心	(◍•ᴗ•◍)	笑脸	开心 笑脸 颜文字	kaixin kx xiaolian xl yanwenzi ywz	xiaolian xl
+kaomoji	开心	(˶ᵔ ᵕ ᵔ˶)	笑脸	开心 笑脸 颜文字	kaixin kx xiaolian xl yanwenzi ywz	xiaolian xl
+kaomoji	开心	(｡◕‿◕｡)	笑脸	开心 笑脸 颜文字	kaixin kx xiaolian xl yanwenzi ywz	xiaolian xl
+kaomoji	开心	(⌒‿⌒)	笑脸	开心 笑脸 颜文字	kaixin kx xiaolian xl yanwenzi ywz	xiaolian xl
+kaomoji	开心	(๑˃̵ᴗ˂̵)	笑脸	开心 笑脸 颜文字	kaixin kx xiaolian xl yanwenzi ywz	xiaolian xl
+kaomoji	开心	ヾ(≧▽≦*)o	欢呼	开心 欢呼 颜文字	hh huanhu kaixin kx yanwenzi ywz	hh huanhu
+kaomoji	开心	ψ(｀∇´)ψ	欢呼	开心 欢呼 颜文字	hh huanhu kaixin kx yanwenzi ywz	hh huanhu
+kaomoji	开心	q(≧▽≦q)	欢呼	开心 欢呼 颜文字	hh huanhu kaixin kx yanwenzi ywz	hh huanhu
+kaomoji	开心	(ﾉ◕ヮ◕)ﾉ	欢呼	开心 欢呼 颜文字	hh huanhu kaixin kx yanwenzi ywz	hh huanhu
+kaomoji	开心	ヽ(✿ﾟ▽ﾟ)ノ	欢呼	开心 欢呼 颜文字	hh huanhu kaixin kx yanwenzi ywz	hh huanhu
+kaomoji	开心	٩(ˊᗜˋ*)و	欢呼	开心 欢呼 颜文字	hh huanhu kaixin kx yanwenzi ywz	hh huanhu
+kaomoji	开心	♪(^∇^*)	欢呼	开心 欢呼 颜文字	hh huanhu kaixin kx yanwenzi ywz	hh huanhu
+kaomoji	开心	ヽ(•‿•)ノ	欢呼	开心 欢呼 颜文字	hh huanhu kaixin kx yanwenzi ywz	hh huanhu
+kaomoji	问候	(｡･∀･)ﾉﾞ	你好	你好 问候 颜文字	nh nihao wenhou wh yanwenzi ywz	nh nihao
+kaomoji	问候	ヾ(•ω•`)o	你好	你好 问候 颜文字	nh nihao wenhou wh yanwenzi ywz	nh nihao
+kaomoji	问候	(￣▽￣)ノ	你好	你好 问候 颜文字	nh nihao wenhou wh yanwenzi ywz	nh nihao
+kaomoji	问候	(。・∀・)ノ	你好	你好 问候 颜文字	nh nihao wenhou wh yanwenzi ywz	nh nihao
+kaomoji	问候	(=ﾟωﾟ)ﾉ	你好	你好 问候 颜文字	nh nihao wenhou wh yanwenzi ywz	nh nihao
+kaomoji	问候	( ^_^)/	你好	你好 问候 颜文字	nh nihao wenhou wh yanwenzi ywz	nh nihao
+kaomoji	问候	(｡･ω･)ﾉ	你好	你好 问候 颜文字	nh nihao wenhou wh yanwenzi ywz	nh nihao
+kaomoji	问候	( ´ ▽ ` )ﾉ	你好	你好 问候 颜文字	nh nihao wenhou wh yanwenzi ywz	nh nihao
+kaomoji	问候	(。・_・)/~~~	再见	再见 问候 颜文字	wenhou wh yanwenzi ywz zaijian zj	zaijian zj
+kaomoji	问候	ヾ(￣ー￣)ﾉ	再见	再见 问候 颜文字	wenhou wh yanwenzi ywz zaijian zj	zaijian zj
+kaomoji	问候	(^_^)/~~	再见	再见 问候 颜文字	wenhou wh yanwenzi ywz zaijian zj	zaijian zj
+kaomoji	问候	(･ω･)ﾉﾞ	再见	再见 问候 颜文字	wenhou wh yanwenzi ywz zaijian zj	zaijian zj
+kaomoji	问候	(ಥ﹏ಥ)ﾉ	再见	再见 问候 颜文字	wenhou wh yanwenzi ywz zaijian zj	zaijian zj
+kaomoji	问候	(⌒ω⌒)ﾉ	再见	再见 问候 颜文字	wenhou wh yanwenzi ywz zaijian zj	zaijian zj
+kaomoji	卖萌	( •̀ ω •́ )✧	可爱	卖萌 可爱 颜文字	ka keai maimeng mm yanwenzi ywz	ka keai
+kaomoji	卖萌	(๑•̀ㅂ•́)و✧	可爱	卖萌 可爱 颜文字	ka keai maimeng mm yanwenzi ywz	ka keai
+kaomoji	卖萌	(◕ᴗ◕✿)	可爱	卖萌 可爱 颜文字	ka keai maimeng mm yanwenzi ywz	ka keai
+kaomoji	卖萌	( • ̀ω•́ )	可爱	卖萌 可爱 颜文字	ka keai maimeng mm yanwenzi ywz	ka keai
+kaomoji	卖萌	(◔◡◔)	可爱	卖萌 可爱 颜文字	ka keai maimeng mm yanwenzi ywz	ka keai
+kaomoji	卖萌	(•ө•)♡	可爱	卖萌 可爱 颜文字	ka keai maimeng mm yanwenzi ywz	ka keai
+kaomoji	卖萌	( ˘ ³˘)♥	可爱	卖萌 可爱 颜文字	ka keai maimeng mm yanwenzi ywz	ka keai
+kaomoji	卖萌	(｡･ω･｡)	可爱	卖萌 可爱 颜文字	ka keai maimeng mm yanwenzi ywz	ka keai
+kaomoji	卖萌	(*/ω＼*)	害羞	卖萌 害羞 颜文字	haixiu hx maimeng mm yanwenzi ywz	haixiu hx
+kaomoji	卖萌	(^///^)	害羞	卖萌 害羞 颜文字	haixiu hx maimeng mm yanwenzi ywz	haixiu hx
+kaomoji	卖萌	(✿◡‿◡)	害羞	卖萌 害羞 颜文字	haixiu hx maimeng mm yanwenzi ywz	haixiu hx
+kaomoji	卖萌	(*/▽＼*)	害羞	卖萌 害羞 颜文字	haixiu hx maimeng mm yanwenzi ywz	haixiu hx
+kaomoji	卖萌	(⁄ ⁄>⁄ ▽ ⁄<⁄ ⁄)	害羞	卖萌 害羞 颜文字	haixiu hx maimeng mm yanwenzi ywz	haixiu hx
+kaomoji	卖萌	(⁄˘⁄ ⁄ω⁄ ⁄˘⁄)	害羞	卖萌 害羞 颜文字	haixiu hx maimeng mm yanwenzi ywz	haixiu hx
+kaomoji	忧伤	(┬┬﹏┬┬)	流泪	忧伤 流泪 颜文字	liulei ll yanwenzi youshang ys ywz	liulei ll
+kaomoji	忧伤	(ಥ﹏ಥ)	流泪	忧伤 流泪 颜文字	liulei ll yanwenzi youshang ys ywz	liulei ll
+kaomoji	忧伤	(；′⌒`)	流泪	忧伤 流泪 颜文字	liulei ll yanwenzi youshang ys ywz	liulei ll
+kaomoji	忧伤	(╥﹏╥)	流泪	忧伤 流泪 颜文字	liulei ll yanwenzi youshang ys ywz	liulei ll
+kaomoji	忧伤	(T⌓T)	流泪	忧伤 流泪 颜文字	liulei ll yanwenzi youshang ys ywz	liulei ll
+kaomoji	忧伤	(つ﹏<。)	流泪	忧伤 流泪 颜文字	liulei ll yanwenzi youshang ys ywz	liulei ll
+kaomoji	忧伤	(இ﹏இ)	流泪	忧伤 流泪 颜文字	liulei ll yanwenzi youshang ys ywz	liulei ll
+kaomoji	忧伤	(ノへ￣、)	流泪	忧伤 流泪 颜文字	liulei ll yanwenzi youshang ys ywz	liulei ll
+kaomoji	忧伤	(っ °Д °;)っ	难过	忧伤 难过 颜文字	nanguo ng yanwenzi youshang ys ywz	nanguo ng
+kaomoji	忧伤	(っ˘̩╭╮˘̩)っ	难过	忧伤 难过 颜文字	nanguo ng yanwenzi youshang ys ywz	nanguo ng
+kaomoji	忧伤	(◞‸◟)	难过	忧伤 难过 颜文字	nanguo ng yanwenzi youshang ys ywz	nanguo ng
+kaomoji	忧伤	( ´•̥̥̥ω•̥̥̥` )	难过	忧伤 难过 颜文字	nanguo ng yanwenzi youshang ys ywz	nanguo ng
+kaomoji	忧伤	(个_个)	难过	忧伤 难过 颜文字	nanguo ng yanwenzi youshang ys ywz	nanguo ng
+kaomoji	生气	(╬▔皿▔)╯	愤怒	愤怒 生气 颜文字	fennu fn shengqi sq yanwenzi ywz	fennu fn
+kaomoji	生气	(＃°Д°)	愤怒	愤怒 生气 颜文字	fennu fn shengqi sq yanwenzi ywz	fennu fn
+kaomoji	生气	(¬▂¬)	愤怒	愤怒 生气 颜文字	fennu fn shengqi sq yanwenzi ywz	fennu fn
+kaomoji	生气	(╬▔＾▔)	愤怒	愤怒 生气 颜文字	fennu fn shengqi sq yanwenzi ywz	fennu fn
+kaomoji	生气	(ノಠ益ಠ)ノ	愤怒	愤怒 生气 颜文字	fennu fn shengqi sq yanwenzi ywz	fennu fn
+kaomoji	生气	(｀Д´)	愤怒	愤怒 生气 颜文字	fennu fn shengqi sq yanwenzi ywz	fennu fn
+kaomoji	生气	(＃￣～￣＃)	愤怒	愤怒 生气 颜文字	fennu fn shengqi sq yanwenzi ywz	fennu fn
+kaomoji	生气	(╯°□°)╯︵ ┻━┻	掀桌	掀桌 生气 颜文字	shengqi sq xianzhuo xz yanwenzi ywz	xianzhuo xz
+kaomoji	生气	(ノ｀Д)ノ彡┻━┻	掀桌	掀桌 生气 颜文字	shengqi sq xianzhuo xz yanwenzi ywz	xianzhuo xz
+kaomoji	生气	(┛ಠ_ಠ)┛彡┻━┻	掀桌	掀桌 生气 颜文字	shengqi sq xianzhuo xz yanwenzi ywz	xianzhuo xz
+kaomoji	生气	┻━┻︵ヽ(`Д´)ﾉ	掀桌	掀桌 生气 颜文字	shengqi sq xianzhuo xz yanwenzi ywz	xianzhuo xz
+kaomoji	生气	(╯‵□′)╯︵┻━┻	掀桌	掀桌 生气 颜文字	shengqi sq xianzhuo xz yanwenzi ywz	xianzhuo xz
+kaomoji	惊讶	Σ(っ °Д °;)っ	震惊	惊讶 震惊 颜文字	jingya jy yanwenzi ywz zhenjing zj	zhenjing zj
+kaomoji	惊讶	Σ( ° △ °|||)	震惊	惊讶 震惊 颜文字	jingya jy yanwenzi ywz zhenjing zj	zhenjing zj
+kaomoji	惊讶	(⊙ˍ⊙)	震惊	惊讶 震惊 颜文字	jingya jy yanwenzi ywz zhenjing zj	zhenjing zj
+kaomoji	惊讶	(⊙_⊙;)	震惊	惊讶 震惊 颜文字	jingya jy yanwenzi ywz zhenjing zj	zhenjing zj
+kaomoji	惊讶	(°ー°〃)	震惊	惊讶 震惊 颜文字	jingya jy yanwenzi ywz zhenjing zj	zhenjing zj
+kaomoji	惊讶	(°ロ°) !	震惊	惊讶 震惊 颜文字	jingya jy yanwenzi ywz zhenjing zj	zhenjing zj
+kaomoji	惊讶	Σ(ﾟдﾟlll)	震惊	惊讶 震惊 颜文字	jingya jy yanwenzi ywz zhenjing zj	zhenjing zj
+kaomoji	惊讶	(°◇°;)	震惊	惊讶 震惊 颜文字	jingya jy yanwenzi ywz zhenjing zj	zhenjing zj
+kaomoji	惊讶	(・・？)	疑惑	惊讶 疑惑 颜文字	jingya jy yanwenzi yh yihuo ywz	yh yihuo
+kaomoji	惊讶	(⊙_⊙)？	疑惑	惊讶 疑惑 颜文字	jingya jy yanwenzi yh yihuo ywz	yh yihuo
+kaomoji	惊讶	(。_。)	疑惑	惊讶 疑惑 颜文字	jingya jy yanwenzi yh yihuo ywz	yh yihuo
+kaomoji	惊讶	(￢_￢)?	疑惑	惊讶 疑惑 颜文字	jingya jy yanwenzi yh yihuo ywz	yh yihuo
+kaomoji	惊讶	(⊙.☉)	疑惑	惊讶 疑惑 颜文字	jingya jy yanwenzi yh yihuo ywz	yh yihuo
+kaomoji	惊讶	(・・;)ゞ	疑惑	惊讶 疑惑 颜文字	jingya jy yanwenzi yh yihuo ywz	yh yihuo
+kaomoji	无语	(￣▽￣; )	无奈	无奈 无语 颜文字	wn wunai wuyu wy yanwenzi ywz	wn wunai
+kaomoji	无语	(￣ ‘i ￣;)	无奈	无奈 无语 颜文字	wn wunai wuyu wy yanwenzi ywz	wn wunai
+kaomoji	无语	(ˉ▽ˉ；)	无奈	无奈 无语 颜文字	wn wunai wuyu wy yanwenzi ywz	wn wunai
+kaomoji	无语	(눈‸눈)	无奈	无奈 无语 颜文字	wn wunai wuyu wy yanwenzi ywz	wn wunai
+kaomoji	无语	(￣ε￣；)	无奈	无奈 无语 颜文字	wn wunai wuyu wy yanwenzi ywz	wn wunai
+kaomoji	无语	(－‸ლ)	无奈	无奈 无语 颜文字	wn wunai wuyu wy yanwenzi ywz	wn wunai
+kaomoji	无语	(¬‿¬)	无奈	无奈 无语 颜文字	wn wunai wuyu wy yanwenzi ywz	wn wunai
+kaomoji	无语	(￣︿￣)	无奈	无奈 无语 颜文字	wn wunai wuyu wy yanwenzi ywz	wn wunai
+kaomoji	无语	╮(╯▽╰)╭	摊手	摊手 无语 颜文字	tanshou ts wuyu wy yanwenzi ywz	tanshou ts
+kaomoji	无语	┐(‘～`;)┌	摊手	摊手 无语 颜文字	tanshou ts wuyu wy yanwenzi ywz	tanshou ts
+kaomoji	无语	┐(￣ヘ￣)┌	摊手	摊手 无语 颜文字	tanshou ts wuyu wy yanwenzi ywz	tanshou ts
+kaomoji	无语	乁( •_• )ㄏ	摊手	摊手 无语 颜文字	tanshou ts wuyu wy yanwenzi ywz	tanshou ts
+kaomoji	无语	¯\(°_o)/¯	摊手	摊手 无语 颜文字	tanshou ts wuyu wy yanwenzi ywz	tanshou ts
+kaomoji	无语	╮(╯_╰)╭	摊手	摊手 无语 颜文字	tanshou ts wuyu wy yanwenzi ywz	tanshou ts
+kaomoji	喜欢	(♡˙︶˙♡)	爱心	喜欢 爱心 颜文字	aixin ax xh xihuan yanwenzi ywz	aixin ax
+kaomoji	喜欢	(❤ ω ❤)	爱心	喜欢 爱心 颜文字	aixin ax xh xihuan yanwenzi ywz	aixin ax
+kaomoji	喜欢	(♡μ_μ)	爱心	喜欢 爱心 颜文字	aixin ax xh xihuan yanwenzi ywz	aixin ax
+kaomoji	喜欢	(｡♥ᵕ♥｡)	爱心	喜欢 爱心 颜文字	aixin ax xh xihuan yanwenzi ywz	aixin ax
+kaomoji	喜欢	(ღ˘⌣˘ღ)	爱心	喜欢 爱心 颜文字	aixin ax xh xihuan yanwenzi ywz	aixin ax
+kaomoji	喜欢	♡(˃͈ દ ˂͈ ༶ )	爱心	喜欢 爱心 颜文字	aixin ax xh xihuan yanwenzi ywz	aixin ax
+kaomoji	喜欢	(♥‿♥)	爱心	喜欢 爱心 颜文字	aixin ax xh xihuan yanwenzi ywz	aixin ax
+kaomoji	喜欢	(◍•ᴗ•◍)❤	爱心	喜欢 爱心 颜文字	aixin ax xh xihuan yanwenzi ywz	aixin ax
+kaomoji	喜欢	(づ￣ ³￣)づ	亲亲	亲亲 喜欢 颜文字	qinqin qq xh xihuan yanwenzi ywz	qinqin qq
+kaomoji	喜欢	( ˘ ³˘)♡	亲亲	亲亲 喜欢 颜文字	qinqin qq xh xihuan yanwenzi ywz	qinqin qq
+kaomoji	喜欢	(っ˘з(˘⌣˘ )	亲亲	亲亲 喜欢 颜文字	qinqin qq xh xihuan yanwenzi ywz	qinqin qq
+kaomoji	喜欢	(￣ε￣＠)	亲亲	亲亲 喜欢 颜文字	qinqin qq xh xihuan yanwenzi ywz	qinqin qq
+kaomoji	喜欢	(ɔˆ ³(ˆ⌣ˆc)	亲亲	亲亲 喜欢 颜文字	qinqin qq xh xihuan yanwenzi ywz	qinqin qq
+kaomoji	喜欢	(っ´ω`)ﾉ	亲亲	亲亲 喜欢 颜文字	qinqin qq xh xihuan yanwenzi ywz	qinqin qq
+kaomoji	动物	ฅ(•ㅅ•❀)ฅ	猫咪	动物 猫咪 颜文字	dongwu dw maomi mm yanwenzi ywz	maomi mm
+kaomoji	动物	(=①ω①=)	猫咪	动物 猫咪 颜文字	dongwu dw maomi mm yanwenzi ywz	maomi mm
+kaomoji	动物	(=ↀωↀ=)	猫咪	动物 猫咪 颜文字	dongwu dw maomi mm yanwenzi ywz	maomi mm
+kaomoji	动物	(=｀ω´=)	猫咪	动物 猫咪 颜文字	dongwu dw maomi mm yanwenzi ywz	maomi mm
+kaomoji	动物	(=￣ω￣=)	猫咪	动物 猫咪 颜文字	dongwu dw maomi mm yanwenzi ywz	maomi mm
+kaomoji	动物	/ᐠ｡ꞈ｡ᐟ\	猫咪	动物 猫咪 颜文字	dongwu dw maomi mm yanwenzi ywz	maomi mm
+kaomoji	动物	(=ＴェＴ=)	猫咪	动物 猫咪 颜文字	dongwu dw maomi mm yanwenzi ywz	maomi mm
+kaomoji	动物	(=^‥^=)ノ	猫咪	动物 猫咪 颜文字	dongwu dw maomi mm yanwenzi ywz	maomi mm
+kaomoji	动物	ʕ•ᴥ•ʔ	小熊	动物 小熊 颜文字	dongwu dw xiaoxiong xx yanwenzi ywz	xiaoxiong xx
+kaomoji	动物	ʕっ•ᴥ•ʔっ	小熊	动物 小熊 颜文字	dongwu dw xiaoxiong xx yanwenzi ywz	xiaoxiong xx
+kaomoji	动物	ʕ￫ᴥ￩ʔ	小熊	动物 小熊 颜文字	dongwu dw xiaoxiong xx yanwenzi ywz	xiaoxiong xx
+kaomoji	动物	ʕ •̀ ω •́ ʔ	小熊	动物 小熊 颜文字	dongwu dw xiaoxiong xx yanwenzi ywz	xiaoxiong xx
+kaomoji	动物	ʕ≧ᴥ≦ʔ	小熊	动物 小熊 颜文字	dongwu dw xiaoxiong xx yanwenzi ywz	xiaoxiong xx
+kaomoji	动物	ʕ·ᴥ·ʔ	小熊	动物 小熊 颜文字	dongwu dw xiaoxiong xx yanwenzi ywz	xiaoxiong xx
+kaomoji	动物	∪･ω･∪	小狗	动物 小狗 颜文字	dongwu dw xg xiaogou yanwenzi ywz	xg xiaogou
+kaomoji	动物	Ｕ^皿^Ｕ	小狗	动物 小狗 颜文字	dongwu dw xg xiaogou yanwenzi ywz	xg xiaogou
+kaomoji	动物	U・ᴥ・U	小狗	动物 小狗 颜文字	dongwu dw xg xiaogou yanwenzi ywz	xg xiaogou
+kaomoji	动物	(ᵔᴥᵔ)	小狗	动物 小狗 颜文字	dongwu dw xg xiaogou yanwenzi ywz	xg xiaogou
+kaomoji	动物	∪￣-￣∪	小狗	动物 小狗 颜文字	dongwu dw xg xiaogou yanwenzi ywz	xg xiaogou
+kaomoji	动物	ᐡ・ﻌ・ᐡ	小狗	动物 小狗 颜文字	dongwu dw xg xiaogou yanwenzi ywz	xg xiaogou
+kaomoji	动作	♪┏(・o･)┛♪	跳舞	动作 跳舞 颜文字	dongzuo dz tiaowu tw yanwenzi ywz	tiaowu tw
+kaomoji	动作	♪┗(･o･)┓♪	跳舞	动作 跳舞 颜文字	dongzuo dz tiaowu tw yanwenzi ywz	tiaowu tw
+kaomoji	动作	ヽ(°〇°)ﾉ	跳舞	动作 跳舞 颜文字	dongzuo dz tiaowu tw yanwenzi ywz	tiaowu tw
+kaomoji	动作	ヾ(⌐■_■)ノ♪	跳舞	动作 跳舞 颜文字	dongzuo dz tiaowu tw yanwenzi ywz	tiaowu tw
+kaomoji	动作	(〜￣▽￣)〜	跳舞	动作 跳舞 颜文字	dongzuo dz tiaowu tw yanwenzi ywz	tiaowu tw
+kaomoji	动作	〜(￣▽￣〜)	跳舞	动作 跳舞 颜文字	dongzuo dz tiaowu tw yanwenzi ywz	tiaowu tw
+kaomoji	动作	ᕕ( ᐛ )ᕗ	跳舞	动作 跳舞 颜文字	dongzuo dz tiaowu tw yanwenzi ywz	tiaowu tw
+kaomoji	动作	(ง ˙o˙)ว	跳舞	动作 跳舞 颜文字	dongzuo dz tiaowu tw yanwenzi ywz	tiaowu tw
+kaomoji	动作	(ง •̀ω•́)ง	加油	加油 动作 颜文字	dongzuo dz jiayou jy yanwenzi ywz	jiayou jy
+kaomoji	动作	ᕙ(⇀‸↼‶)ᕗ	加油	加油 动作 颜文字	dongzuo dz jiayou jy yanwenzi ywz	jiayou jy
+kaomoji	动作	(๑•̀ㅁ•́๑)✧	加油	加油 动作 颜文字	dongzuo dz jiayou jy yanwenzi ywz	jiayou jy
+kaomoji	动作	ᕦ(ò_óˇ)ᕤ	加油	加油 动作 颜文字	dongzuo dz jiayou jy yanwenzi ywz	jiayou jy
+kaomoji	动作	٩( 'ω' )و	加油	加油 动作 颜文字	dongzuo dz jiayou jy yanwenzi ywz	jiayou jy
+kaomoji	动作	(•̀ᴗ•́)و	加油	加油 动作 颜文字	dongzuo dz jiayou jy yanwenzi ywz	jiayou jy
+kaomoji	晚安	(～﹃～)~zZ	睡觉	晚安 睡觉 颜文字	shuijiao sj wa wanan yanwenzi ywz	shuijiao sj
+kaomoji	晚安	(∪.∪ )...zzz	睡觉	晚安 睡觉 颜文字	shuijiao sj wa wanan yanwenzi ywz	shuijiao sj
+kaomoji	晚安	(￣o￣) . z Z	睡觉	晚安 睡觉 颜文字	shuijiao sj wa wanan yanwenzi ywz	shuijiao sj
+kaomoji	晚安	(¦3[▓▓]	睡觉	晚安 睡觉 颜文字	shuijiao sj wa wanan yanwenzi ywz	shuijiao sj
+kaomoji	晚安	(˘ω˘)	睡觉	晚安 睡觉 颜文字	shuijiao sj wa wanan yanwenzi ywz	shuijiao sj
+kaomoji	晚安	(ᴗ˳ᴗ)	睡觉	晚安 睡觉 颜文字	shuijiao sj wa wanan yanwenzi ywz	shuijiao sj
+kaomoji	晚安	(。-ω-)zzz	睡觉	晚安 睡觉 颜文字	shuijiao sj wa wanan yanwenzi ywz	shuijiao sj
+kaomoji	晚安	(=_=)	困倦	困倦 晚安 颜文字	kj kunjuan wa wanan yanwenzi ywz	kj kunjuan
+kaomoji	晚安	(￣ρ￣)..zzZZ	困倦	困倦 晚安 颜文字	kj kunjuan wa wanan yanwenzi ywz	kj kunjuan
+kaomoji	晚安	(－_－)ノ	困倦	困倦 晚安 颜文字	kj kunjuan wa wanan yanwenzi ywz	kj kunjuan
+kaomoji	晚安	(∪ω∪)	困倦	困倦 晚安 颜文字	kj kunjuan wa wanan yanwenzi ywz	kj kunjuan
+kaomoji	晚安	(＠￣ー￣＠)	困倦	困倦 晚安 颜文字	kj kunjuan wa wanan yanwenzi ywz	kj kunjuan
+kaomoji	晚安	(˘꒳˘)	困倦	困倦 晚安 颜文字	kj kunjuan wa wanan yanwenzi ywz	kj kunjuan
 symbol	常用	，	常用	vdh 中文 中文标点 书名号 全角 全角字母 常用 引号 括号 数字 标点 省略号 破折号 英文	bd biaodian changyong cy kh kuohao pozhehao pzh qj qjzm quanjiao quanjiaozimu shenglvehao shuminghao shuzi slh smh sz yh yingwen yinhao yw zhongwen zhongwenbiaodian zw zwbd	changyong cy
 symbol	常用	。	表意文字的句号	vbd vdh 中文 中文标点 书名号 句号 常用 引号 括号 标点 省略号 破折号 表意文字 表意文字的句号	bd biaodian biaoyiwenzi biaoyiwenzidejuhao bywz bywzdjh changyong cy jh juhao kh kuohao pozhehao pzh shenglvehao shuminghao slh smh yh yinhao zhongwen zhongwenbiaodian zw zwbd	biaoyiwenzidejuhao bywzdjh
 symbol	常用	！	常用	vdh 中文 中文标点 书名号 全角 全角字母 常用 引号 括号 数字 标点 省略号 破折号 英文	bd biaodian changyong cy kh kuohao pozhehao pzh qj qjzm quanjiao quanjiaozimu shenglvehao shuminghao shuzi slh smh sz yh yingwen yinhao yw zhongwen zhongwenbiaodian zw zwbd	changyong cy

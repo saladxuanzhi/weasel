@@ -49,6 +49,15 @@ for group, section, text, name in lines(panel / 'catalog.tsv'):
         rows.setdefault((tab, section, text), name or section)
         aliases[key(text)].update((name, section))
 
+kaomoji = {text for tab, _, text in rows if tab == 'kaomoji'}
+for section, name, *faces in lines(root / 'tools/kaomoji.tsv'):
+    for face in faces:
+        if face and face not in kaomoji:
+            rows['kaomoji', section, face] = name
+            kaomoji.add(face)
+        if face:
+            aliases[key(face)].update(('颜文字', section, name))
+
 known_emoji = {key(text) for tab, _, text in rows if tab == 'emoji'}
 for path in [panel / 'keywords.tsv', qing / 'assets/emoji/emoji-zh.tsv',
              rime / 'opencc/emoji.txt']:

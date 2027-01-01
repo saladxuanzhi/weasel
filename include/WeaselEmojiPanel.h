@@ -8,7 +8,7 @@ class WeaselEmojiPanel {
   struct Options {
     bool enabled = true, close = true;
     int columns = 6, tab = 0, limit = 36;
-    std::string hotkey = "Control+Shift+E";
+    std::string hotkey;
     std::wstring history;
   };
   WeaselEmojiPanel();
