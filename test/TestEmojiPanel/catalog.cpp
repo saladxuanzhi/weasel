@@ -32,7 +32,23 @@ int main() {
   auto face = check("左右摇头", "🙂‍↔️");
   assert(!catalog.Filter(2, L"", L"").empty());
   assert(!catalog.Filter(3, L"箭头", L"").empty());
+  assert(catalog.sections[2].size() >= 7);
+  for (int tab = 1; tab <= 3; ++tab) {
+    for (const auto& group : catalog.sections[tab]) {
+      assert(!group.indices.empty());
+      for (auto i : group.indices) {
+        assert(catalog.entries[i].tab == tab);
+        assert(catalog.entries[i].section == group.title);
+      }
+    }
+  }
+  auto greeting = catalog.Filter(2, L"问候", L"");
+  assert(!greeting.empty());
+  catalog.Record(greeting.front(), 2);
   catalog.Record(phoenix, 2);
+  assert(catalog.RecentFor(2) == std::vector<size_t>{greeting.front()});
+  assert(catalog.RecentFor(1) == std::vector<size_t>{phoenix});
+  assert(catalog.RecentFor(3).empty());
   catalog.Record(face, 2);
   catalog.Record(hand, 2);
   auto history = catalog.Record(face, 2);

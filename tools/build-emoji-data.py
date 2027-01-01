@@ -29,9 +29,23 @@ def romanize(word):
     return {''.join(syllables), ''.join(s[0] for s in syllables)} - {''}
 
 
+kaomoji_sections = {
+    '开心': ('开心', '大笑', '耶'),
+    '问候': ('你好', '再见', '谢谢', '加油'),
+    '卖萌': ('害羞', '喜欢', '抱抱', '猫咪'),
+    '忧伤': ('哭', '委屈'),
+    '生气': ('生气',),
+    '惊讶': ('惊讶', '害怕', '疑惑'),
+    '无语': ('无语', '摊手', '困'),
+}
+moods = {name: category for category, names in kaomoji_sections.items() for name in names}
+
 for group, section, text, name in lines(panel / 'catalog.tsv'):
     tab = 'symbol' if group == '符号' else 'kaomoji' if section == '颜文字' else 'emoji'
     if text:
+        if tab == 'kaomoji':
+            aliases[key(text)].add(section)
+            section = moods.get(name, '其他')
         rows.setdefault((tab, section, text), name or section)
         aliases[key(text)].update((name, section))
 

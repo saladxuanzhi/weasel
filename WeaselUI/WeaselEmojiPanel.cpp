@@ -29,8 +29,8 @@ namespace {
 using namespace D2D1;
 constexpr UINT showPanel = WM_APP + 80, hidePanel = WM_APP + 81,
                panelKey = WM_APP + 82, saved = WM_APP + 83;
-constexpr int width = 360, height = 320, grid = 180, step = 52;
-constexpr int margin = 16, tabWidth = 42, viewport = height - grid - 8;
+constexpr int width = 360, height = 320;
+constexpr int margin = 16, tabWidth = 42;
 std::wstring decode(const char* data, int bytes) {
   int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, data, bytes,
                               nullptr, 0);
@@ -95,7 +95,16 @@ struct WeaselEmojiPanel::Impl {
 
   EmojiCatalog catalog;
   std::vector<size_t> visible;
-  int tab = 0, section = -1, selected = 0, hover = -1;
+  int tab = 0, selected = 0, hover = -1;
+  int grid = 180, step = 52, viewport = height - grid - 8;
+  struct Group {
+    std::wstring title;
+    int first, count, top, itemsTop;
+  };
+  std::vector<Group> groups;
+  int firstLabel = 0, contentHeight = 0;
+  POINT moveOffset{};
+  bool moving = false;
   float scale = 1, scroll = 0, grabOffset = 0;
   bool dragging = false, ignoreRelease = false;
   bool categories = false, tip = false, wasDown = false;
@@ -140,21 +149,49 @@ struct WeaselEmojiPanel::Impl {
       catalog.ReadRecent(decode(bytes.data(), int(bytes.size())), opts.limit);
   }
   int cols() const {
-    if (categories)
-      return 3;
     if (tab == 2 && query.empty())
       return 3;
     if (!visible.empty() && catalog.entries[visible.front()].tab == 2)
       return 3;
     return opts.columns;
   }
-  int total() const {
-    return categories ? int(catalog.sections[tab].size()) + 1
-                      : int(visible.size());
+  int total() const { return int(visible.size()); }
+  float maximum() const { return float(std::max(0, contentHeight - viewport)); }
+  int activeGroup() const {
+    int index = 0;
+    while (index + 1 < int(groups.size()) &&
+           groups[index + 1].top <= scroll + .5f)
+      ++index;
+    return index;
   }
-  float maximum() const {
-    return float(
-        std::max(0, (total() + cols() - 1) / cols() * step - viewport));
+  int labelWidth() const { return tab == 2 ? 50 : 72; }
+  int labelCount() const { return (width - 90) / labelWidth(); }
+  void followGroup() {
+    if (categories) {
+      int active = activeGroup();
+      firstLabel = std::clamp(firstLabel,
+                              std::max(0, active - labelCount() + 1), active);
+    }
+  }
+  const Group& groupFor(int index) const {
+    return *std::find_if(groups.begin(), groups.end(),
+                         [index](const Group& group) {
+                           return index < group.first + group.count;
+                         });
+  }
+  int itemTop(int index) const {
+    const auto& group = groupFor(index);
+    return group.itemsTop + (index - group.first) / cols() * step;
+  }
+  void jumpTo(int index) {
+    if (index < 0 || index >= int(groups.size()))
+      return;
+    selected = groups[index].first;
+    scroll = float(groups[index].top);
+    if (index < firstLabel || index >= firstLabel + labelCount())
+      firstLabel = index / labelCount() * labelCount();
+    resetHover();
+    repaint();
   }
   void repaint() { InvalidateRect(hwnd, nullptr, FALSE); }
   float thumbSize() const {
@@ -169,13 +206,33 @@ struct WeaselEmojiPanel::Impl {
     KillTimer(hwnd, 2);
   }
   void stopDrag() {
-    if (!dragging)
+    if (!dragging && !moving)
       return;
+    moving = false;
     dragging = false;
     ignoreRelease = true;
     if (GetCapture() == hwnd)
       ReleaseCapture();
     repaint();
+  }
+  void movePanel(POINT pt) {
+    MONITORINFO monitor{sizeof(monitor)};
+    if (!GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST),
+                         &monitor))
+      return;
+    RECT rect;
+    if (!GetWindowRect(hwnd, &rect))
+      return;
+    auto area = monitor.rcWork;
+    LONG x =
+        std::clamp(pt.x - moveOffset.x, area.left,
+                   std::max(area.left, area.right - (rect.right - rect.left)));
+    LONG y =
+        std::clamp(pt.y - moveOffset.y, area.top,
+                   std::max(area.top, area.bottom - (rect.bottom - rect.top)));
+    if (x != rect.left || y != rect.top)
+      SetWindowPos(hwnd, nullptr, x, y, 0, 0,
+                   SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
   }
   void dragTo(float y) {
     const float travel = viewport - thumbSize();
@@ -184,13 +241,40 @@ struct WeaselEmojiPanel::Impl {
     float fraction = std::clamp((y - grid - grabOffset) / travel, 0.f, 1.f);
     if (scroll != fraction * maximum()) {
       scroll = fraction * maximum();
+      followGroup();
       repaint();
     }
   }
   void refresh() {
     stopDrag();
-    visible = catalog.Filter(
-        tab, section < 0 ? L"" : catalog.sections[tab][section], query);
+    grid = categories ? 86 : 180;
+    viewport = height - grid - 8;
+    step = categories && tab == 2 ? 36 : 52;
+    groups.clear();
+    visible.clear();
+    contentHeight = firstLabel = 0;
+    if (categories) {
+      auto append = [&](const std::wstring& title,
+                        const std::vector<size_t>& items) {
+        if (items.empty())
+          return;
+        groups.push_back({title, total(), int(items.size()), contentHeight,
+                          contentHeight + 38});
+        visible.insert(visible.end(), items.begin(), items.end());
+        contentHeight +=
+            38 + (int(items.size()) + cols() - 1) / cols() * step + 8;
+      };
+      append(L"最近", catalog.RecentFor(tab));
+      for (const auto& category : catalog.sections[tab])
+        append(category.title, category.indices);
+      // Even a short last section can be aligned with the top of the view.
+      if (!groups.empty())
+        contentHeight = std::max(contentHeight, groups.back().top + viewport);
+    } else {
+      visible = catalog.Filter(tab, L"", query);
+      groups.push_back({L"", 0, total(), 0, 0});
+      contentHeight = (total() + cols() - 1) / cols() * step;
+    }
     selected = 0;
     resetHover();
     scroll = 0;
@@ -212,8 +296,7 @@ struct WeaselEmojiPanel::Impl {
       return;
     }
     tab = opts.tab;
-    section = -1;
-    categories = false;
+    categories = tab != 0 && query.empty();
     refresh();
     POINT pt{anchor.left, anchor.bottom};
     if (!owner || anchorSession != owner || anchor.bottom <= anchor.top)
@@ -253,12 +336,6 @@ struct WeaselEmojiPanel::Impl {
   void choose(bool mouse) {
     if (selected < 0 || selected >= total() || !pending.empty())
       return;
-    if (categories) {
-      section = selected - 1;
-      categories = false;
-      refresh();
-      return;
-    }
     if (!target || GetForegroundWindow() != target) {
       close();
       return;
@@ -302,6 +379,26 @@ struct WeaselEmojiPanel::Impl {
     }
     CloseClipboard();
   }
+  int verticalSelection(bool down) const {
+    const auto& group = groupFor(selected);
+    int column = (selected - group.first) % cols();
+    int row = selected - column;
+    int end = group.first + group.count;
+    if (down) {
+      if (row + cols() < end)
+        return std::min(selected + cols(), end - 1);
+      if (end == total())
+        return selected;
+      return end + std::min(column, groupFor(end).count - 1);
+    }
+    if (row > group.first)
+      return selected - cols();
+    if (!row)
+      return selected;
+    const auto& previous = groupFor(row - 1);
+    int lastRow = previous.first + (previous.count - 1) / cols() * cols();
+    return std::min(lastRow + column, row - 1);
+  }
   void key(int k) {
     if (k == ibus::Escape) {
       close();
@@ -313,9 +410,8 @@ struct WeaselEmojiPanel::Impl {
     }
     if (k == ibus::Tab) {
       tab = (tab + 1) % 4;
-      section = -1;
       query.clear();
-      categories = false;
+      categories = tab != 0;
       refresh();
       return;
     }
@@ -324,11 +420,15 @@ struct WeaselEmojiPanel::Impl {
                 : k == ibus::Up    ? -cols()
                 : k == ibus::Down  ? cols()
                                    : 0;
-    if (delta) {
+    if (delta && total()) {
       stopDrag();
-      selected = std::clamp(selected + delta, 0, std::max(0, total() - 1));
-      int top = selected / cols() * step;
+      if (k == ibus::Up || k == ibus::Down)
+        selected = verticalSelection(k == ibus::Down);
+      else
+        selected = std::clamp(selected + delta, 0, total() - 1);
+      int top = itemTop(selected);
       scroll = std::clamp(scroll, float(top + step - viewport), float(top));
+      followGroup();
       hover = -1;
       tip = true;
       repaint();
@@ -354,15 +454,29 @@ struct WeaselEmojiPanel::Impl {
         close();
         return;
       }
+      if (categories && y < grid) {
+        if (y < 34)
+          return;
+        if (x < 40) {
+          categories = false;
+          refresh();
+        } else if (x < 62) {
+          jumpTo(firstLabel - 1);
+        } else if (x >= width - 28) {
+          jumpTo(firstLabel + labelCount());
+        } else if (x < 62 + labelCount() * labelWidth()) {
+          jumpTo(firstLabel + int((x - 62) / labelWidth()));
+        }
+        return;
+      }
       if (y >= 34 && y < 84 && x >= margin && x < margin + 4 * tabWidth) {
         tab = int((x - margin) / tabWidth);
-        section = -1;
         query.clear();
-        categories = false;
+        categories = tab != 0;
         refresh();
         return;
       }
-      if (y >= 94 && y < 128) {
+      if (!categories && y >= 94 && y < 128) {
         if (x > width - 48) {
           query.clear();
           categories = false;
@@ -380,10 +494,17 @@ struct WeaselEmojiPanel::Impl {
     }
     int index = -1;
     if (y >= grid && y < grid + viewport && x >= margin && x < width - margin) {
-      index = int((y - grid + scroll) / step) * cols() +
-              int((x - margin) * cols() / (width - 2 * margin));
-      if (index >= total())
-        index = -1;
+      float local = y - grid + scroll;
+      for (const auto& group : groups) {
+        if (local < group.itemsTop)
+          break;
+        int offset = int((local - group.itemsTop) / step) * cols() +
+                     int((x - margin) * cols() / (width - 2 * margin));
+        if (offset < group.count) {
+          index = group.first + offset;
+          break;
+        }
+      }
     }
     if (index != hover) {
       hover = index;
@@ -478,64 +599,83 @@ struct WeaselEmojiPanel::Impl {
     };
     line(338, 11, 347, 20);
     line(347, 11, 338, 20);
-    for (int i = 0; i < 4; ++i) {
-      float x = margin + (i + .5f) * tabWidth;
-      constexpr float y = 57;
-      brush->SetColor(ColorF(fg));
-      auto ring = [&](float dx, float dy, float radius) {
-        rt->DrawEllipse(Ellipse(Point2F(x + dx, y + dy), radius, radius), brush,
-                        1.1f);
-      };
-      if (i == 0) {
-        // Recent items
-        ring(0, 0, 7.5f);
-        line(x, y - 5, x, y);
-        line(x, y, x + 4, y + 2);
-      } else if (i == 1) {
-        ring(0, 0, 7.5f);
-        for (float dx : {-2.6f, 2.6f})
-          rt->FillEllipse(Ellipse(Point2F(x + dx, y - 1.6f), 1, 1), brush);
-        for (int j = -4; j < 4; ++j)
-          line(x + j, y + 4 - j * j * .14f, x + j + 1,
-               y + 4 - (j + 1) * (j + 1) * .14f);
-      } else if (i == 2) {
-        label(L";-)", x - 18, y - 15, 36, 28, 16, fg);
-      } else {
-        ring(-6, -6, 1.5f);
-        ring(-1, -1, 1.5f);
-        line(x - 7, y, x, y - 7);
-        line(x + 3, y - 6, x + 8, y - 6);
-        line(x + 7, y - 6, x + 6, y - 1);
-        line(x + 4, y - 6, x + 3, y - 1);
-        line(x - 8, y + 7, x - 4, y + 1);
-        line(x - 4, y + 1, x, y + 7);
-        line(x, y + 7, x - 8, y + 7);
-        line(x + 2, y + 4, x + 8, y + 4);
-        line(x + 5, y + 1, x + 5, y + 7);
+    if (categories) {
+      line(14, 56, 30, 56);
+      line(14, 56, 21, 49);
+      line(14, 56, 21, 63);
+      if (firstLabel > 0)
+        label(L"‹", 40, 34, 22, 44, 19, muted);
+      int active = activeGroup();
+      for (int slot = 0; slot < labelCount(); ++slot) {
+        int index = firstLabel + slot;
+        if (index >= int(groups.size()))
+          break;
+        float left = float(62 + slot * labelWidth());
+        label(groups[index].title, left, 34, labelWidth(), 44, 13,
+              index == active ? fg : muted);
+        if (index == active)
+          box(left + labelWidth() / 2 - 9, 76, 18, 3, accent, 1.5f);
       }
-      if (tab == i)
-        box(x - 8, 76, 16, 3, accent, 1.5f);
-    }
-    box(margin, 94, width - 2 * margin, 34, surface);
-    brush->SetColor(ColorF(fg));
-    rt->DrawEllipse(Ellipse(Point2F(36, 109), 5, 5), brush, 1.2f);
-    line(40, 113, 45, 118);
-    label(query.empty() ? L"搜索" : query, 60, 94, 250, 32, 14,
-          query.empty() ? muted : fg, false);
-    if (!query.empty())
-      label(L"×", width - 48, 94, 32, 32, 16, muted);
-    box(margin, 126, width - 2 * margin, 2, accent, 1);
-    const wchar_t* titles[] = {L"最近使用", L"表情符号", L"颜文字",
-                               L"特殊符号"};
-    std::wstring title =
-        !query.empty() ? L"搜索结果"
-        : categories   ? L"选择分类"
-        : section >= 0 ? catalog.sections[tab][section]
-                       : titles[tab == 0 && !catalog.HasRecent() ? 1 : tab];
-    label(title, margin, 138, 285, 36, 15, fg, false);
-    if (query.empty()) {
-      box(320, 144, 24, 24, surface);
-      label(categories ? L"‹" : L"›", 320, 142, 24, 26, 18, fg);
+      if (firstLabel + labelCount() < int(groups.size()))
+        label(L"›", width - 28, 34, 28, 44, 19, fg);
+    } else {
+      for (int i = 0; i < 4; ++i) {
+        float x = margin + (i + .5f) * tabWidth;
+        constexpr float y = 57;
+        brush->SetColor(ColorF(fg));
+        auto ring = [&](float dx, float dy, float radius) {
+          rt->DrawEllipse(Ellipse(Point2F(x + dx, y + dy), radius, radius),
+                          brush, 1.1f);
+        };
+        if (i == 0) {
+          // Recent items
+          ring(0, 0, 7.5f);
+          line(x, y - 5, x, y);
+          line(x, y, x + 4, y + 2);
+        } else if (i == 1) {
+          ring(0, 0, 7.5f);
+          for (float dx : {-2.6f, 2.6f})
+            rt->FillEllipse(Ellipse(Point2F(x + dx, y - 1.6f), 1, 1), brush);
+          for (int j = -4; j < 4; ++j)
+            line(x + j, y + 4 - j * j * .14f, x + j + 1,
+                 y + 4 - (j + 1) * (j + 1) * .14f);
+        } else if (i == 2) {
+          label(L";-)", x - 18, y - 15, 36, 28, 16, fg);
+        } else {
+          ring(-6, -6, 1.5f);
+          ring(-1, -1, 1.5f);
+          line(x - 7, y, x, y - 7);
+          line(x + 3, y - 6, x + 8, y - 6);
+          line(x + 7, y - 6, x + 6, y - 1);
+          line(x + 4, y - 6, x + 3, y - 1);
+          line(x - 8, y + 7, x - 4, y + 1);
+          line(x - 4, y + 1, x, y + 7);
+          line(x, y + 7, x - 8, y + 7);
+          line(x + 2, y + 4, x + 8, y + 4);
+          line(x + 5, y + 1, x + 5, y + 7);
+        }
+        if (tab == i)
+          box(x - 8, 76, 16, 3, accent, 1.5f);
+      }
+      box(margin, 94, width - 2 * margin, 34, surface);
+      brush->SetColor(ColorF(fg));
+      rt->DrawEllipse(Ellipse(Point2F(36, 109), 5, 5), brush, 1.2f);
+      line(40, 113, 45, 118);
+      label(query.empty() ? L"搜索" : query, 60, 94, 250, 32, 14,
+            query.empty() ? muted : fg, false);
+      if (!query.empty())
+        label(L"×", width - 48, 94, 32, 32, 16, muted);
+      box(margin, 126, width - 2 * margin, 2, accent, 1);
+      const wchar_t* titles[] = {L"最近使用", L"表情符号", L"颜文字",
+                                 L"特殊符号"};
+      std::wstring title =
+          !query.empty() ? L"搜索结果"
+                         : titles[tab == 0 && !catalog.HasRecent() ? 1 : tab];
+      label(title, margin, 138, 285, 36, 15, fg, false);
+      if (query.empty()) {
+        box(320, 144, 24, 24, surface);
+        label(L"›", 320, 142, 24, 26, 18, fg);
+      }
     }
     if (total() == 0)
       label(L"没有找到匹配项", margin, 200, width - 2 * margin, 40, 14, muted);
@@ -544,19 +684,23 @@ struct WeaselEmojiPanel::Impl {
     int columns = cols();
     float cell = float(width - 2 * margin) / columns;
     int focus = hover >= 0 ? hover : selected;
-    for (int i = int(scroll / step) * columns; i < total(); ++i) {
-      float x = margin + i % columns * cell,
-            y = grid + i / columns * step - scroll;
-      if (y >= grid + viewport)
+    for (const auto& group : groups) {
+      if (group.top >= scroll + viewport)
         break;
-      if (i == focus) {
-        box(x + 2, y + 2, cell - 4, step - 4, surface);
-        box(x + 3, y + 3, cell - 6, step - 6, fg, 5, 2);
-      }
-      if (categories)
-        label(i ? catalog.sections[tab][i - 1] : L"全部", x, y, cell, step, 13,
-              fg);
-      else {
+      if (categories && group.itemsTop > scroll)
+        label(group.title, margin, grid + group.top - scroll,
+              width - 2 * margin, 38, 14, fg, false);
+      int firstRow = std::max(0, int((scroll - group.itemsTop) / step));
+      for (int offset = firstRow * columns; offset < group.count; ++offset) {
+        int i = group.first + offset;
+        float x = margin + offset % columns * cell;
+        float y = grid + group.itemsTop + offset / columns * step - scroll;
+        if (y >= grid + viewport)
+          break;
+        if (i == focus || (categories && tab != 1))
+          box(x + 2, y + 2, cell - 4, step - 4, surface);
+        if (i == focus)
+          box(x + 3, y + 3, cell - 6, step - 6, fg, 5, 2);
         auto& item = catalog.entries[visible[i]];
         int size = item.tab == 1 ? 28
                    : item.tab == 2
@@ -572,12 +716,14 @@ struct WeaselEmojiPanel::Impl {
       box(width - 6 - bar / 2, thumbTop(), bar, thumbSize(),
           dragging ? accent : muted, bar / 2);
     }
-    if (tip && !dragging && !categories && focus >= 0 && focus < total()) {
+    if (tip && !dragging && !moving && focus >= 0 && focus < total()) {
       auto& name = catalog.entries[visible[focus]].name;
       float w = std::min(290.f, 24.f + 16 * name.size());
-      float x = std::clamp(margin + (focus % columns + .5f) * cell - w / 2, 6.f,
-                           width - w - 6);
-      float y = grid + focus / columns * step - scroll;
+      float x = std::clamp(
+          margin + ((focus - groupFor(focus).first) % columns + .5f) * cell -
+              w / 2,
+          6.f, width - w - 6);
+      float y = grid + itemTop(focus) - scroll;
       y = y + step + 46 < height ? y + step : y - 41;
       box(x, y + 2, w, 38, dark ? 0x141414 : 0xd2d2d2);
       box(x, y, w, 38, surface);
@@ -664,15 +810,20 @@ struct WeaselEmojiPanel::Impl {
           bool down = GetAsyncKeyState(VK_LBUTTON) < 0;
           if ((!owner && GetAsyncKeyState(VK_ESCAPE) < 0) ||
               GetForegroundWindow() != target ||
-              (!dragging && down && !wasDown && WindowFromPoint(pt) != hwnd)) {
+              (!moving && !dragging && down && !wasDown &&
+               WindowFromPoint(pt) != hwnd)) {
             close();
             return 0;
           }
           wasDown = down;
           // A non-activating popup can lose mouse messages outside its
           // bounds. Continue tracking the thumb without taking input focus.
-          if (dragging &&
-              (!down || GetCapture() != hwnd || WindowFromPoint(pt) != hwnd)) {
+          if (moving) {
+            movePanel(pt);
+            if (!down)
+              stopDrag();
+          } else if (dragging && (!down || GetCapture() != hwnd ||
+                                  WindowFromPoint(pt) != hwnd)) {
             ScreenToClient(hwnd, &pt);
             dragTo(pt.y / scale);
             if (!down)
@@ -689,6 +840,15 @@ struct WeaselEmojiPanel::Impl {
         case WM_LBUTTONDOWN: {
           ignoreRelease = false;
           float x = GET_X_LPARAM(l) / scale, y = GET_Y_LPARAM(l) / scale;
+          if (y < 34 && x < width - 34) {
+            resetHover();
+            moveOffset = {GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+            moving = true;
+            wasDown = true;
+            SetCapture(hwnd);
+            repaint();
+            return 0;
+          }
           if (x >= width - margin && y >= grid && y < grid + viewport &&
               maximum() > 0) {
             resetHover();
@@ -703,32 +863,37 @@ struct WeaselEmojiPanel::Impl {
           }
           return 0;
         }
-        case WM_MOUSEMOVE: {
+        case WM_MOUSEMOVE:
+        case WM_LBUTTONUP: {
+          if (moving) {
+            POINT cursor;
+            if (GetCursorPos(&cursor))
+              movePanel(cursor);
+            if (msg == WM_LBUTTONUP)
+              stopDrag();
+            return 0;
+          }
+          if (msg == WM_LBUTTONUP && ignoreRelease)
+            return 0;
           if (dragging) {
             dragTo(GET_Y_LPARAM(l) / scale);
+            if (msg == WM_LBUTTONUP)
+              stopDrag();
             return 0;
           }
           TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd, 0};
           TrackMouseEvent(&track);
-          pointer(GET_X_LPARAM(l) / scale, GET_Y_LPARAM(l) / scale, false);
+          pointer(GET_X_LPARAM(l) / scale, GET_Y_LPARAM(l) / scale,
+                  msg == WM_LBUTTONUP);
           return 0;
         }
-        case WM_LBUTTONUP:
-          if (ignoreRelease)
-            return 0;
-          if (dragging) {
-            dragTo(GET_Y_LPARAM(l) / scale);
-            stopDrag();
-            return 0;
-          }
-          pointer(GET_X_LPARAM(l) / scale, GET_Y_LPARAM(l) / scale, true);
-          return 0;
         case WM_MOUSEWHEEL:
-          if (!dragging) {
+          if (!moving && !dragging) {
             resetHover();
             scroll =
                 std::clamp(scroll - GET_WHEEL_DELTA_WPARAM(w) * step / 120.f,
                            0.f, maximum());
+            followGroup();
             repaint();
           }
           return 0;

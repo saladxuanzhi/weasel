@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <ctime>
+#include <initializer_list>
 #include <string_view>
 #include <unordered_set>
 #include <sstream>
@@ -23,7 +24,18 @@ class EmojiCatalog {
 
  public:
   std::vector<Emoji> entries;
-  std::vector<std::wstring> sections[4];
+  struct Section {
+    std::wstring title;
+    std::vector<size_t> indices;
+  };
+  std::vector<Section> sections[4];
+  std::vector<size_t> RecentFor(int tab) const {
+    std::vector<size_t> result;
+    for (const auto& item : recent)
+      if (entries[item.index].tab == tab)
+        result.push_back(item.index);
+    return result;
+  }
   void Load(const std::wstring& data) {
     std::unordered_set<std::wstring_view> seen[4];
     std::wstring_view remaining(data);
@@ -56,13 +68,35 @@ class EmojiCatalog {
       item.nameCodes = L" " + item.nameCodes + L" ";
       item.tab = group == L"emoji" ? 1 : group == L"kaomoji" ? 2 : 3;
       auto& cats = sections[item.tab];
-      if (std::find(cats.begin(), cats.end(), item.section) == cats.end())
-        cats.push_back(item.section);
+      auto category = std::find_if(
+          cats.begin(), cats.end(),
+          [&](const Section& c) { return c.title == item.section; });
+      if (category == cats.end()) {
+        cats.push_back({item.section, {}});
+        category = cats.end() - 1;
+      }
+      category->indices.push_back(entries.size());
       item.codes = L" " + item.codes + L" ";
       if (seen[item.tab].insert(text).second)
         byTab[item.tab].push_back(entries.size());
       entries.push_back(std::move(item));
     }
+    // Keep search result order independent of the navigation shortcuts.
+    auto prioritize = [&](int tab, std::initializer_list<const wchar_t*> names) {
+      auto& list = sections[tab];
+      auto next = list.begin();
+      for (auto name : names) {
+        auto it = std::find_if(next, list.end(), [&](const Section& section) {
+          return section.title == name;
+        });
+        if (it != list.end()) {
+          std::rotate(next, it, it + 1);
+          ++next;
+        }
+      }
+    };
+    prioritize(2, {L"开心", L"问候", L"卖萌", L"忧伤", L"生气"});
+    prioritize(3, {L"中文标点", L"货币单位", L"拉丁字母", L"英文标点", L"数学", L"箭头"});
   }
   void ReadRecent(const std::wstring& data, int limit) {
     std::wistringstream in(data);
