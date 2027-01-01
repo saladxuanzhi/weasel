@@ -29,7 +29,7 @@ namespace {
 using namespace D2D1;
 constexpr UINT showPanel = WM_APP + 80, hidePanel = WM_APP + 81,
                panelKey = WM_APP + 82, saved = WM_APP + 83;
-constexpr int width = 360, height = 320;
+constexpr int width = 360, height = 364;
 constexpr int margin = 16, tabWidth = 42;
 std::wstring decode(const char* data, int bytes) {
   int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, data, bytes,
@@ -107,6 +107,7 @@ struct WeaselEmojiPanel::Impl {
   bool moving = false;
   float scale = 1, scroll = 0, grabOffset = 0;
   bool dragging = false, ignoreRelease = false;
+  bool keyboardFocus = false;
   bool categories = false, tip = false, wasDown = false;
   ID2D1Factory* factory = nullptr;
   ID2D1HwndRenderTarget* rt = nullptr;
@@ -114,10 +115,14 @@ struct WeaselEmojiPanel::Impl {
   IDWriteFactory* write = nullptr;
   std::map<int, IDWriteTextFormat*> fonts;
   using LayoutKey = std::tuple<std::wstring, int, float, float, bool>;
-  std::map<LayoutKey, IDWriteTextLayout*> layouts;
+  struct CachedLayout {
+    IDWriteTextLayout* text = nullptr;
+    D2D1_POINT_2F inkOffset{};
+  };
+  std::map<LayoutKey, CachedLayout> layouts;
   void clearLayouts() {
     for (auto& entry : layouts)
-      release(entry.second);
+      release(entry.second.text);
     layouts.clear();
   }
   ~Impl() {
@@ -186,6 +191,7 @@ struct WeaselEmojiPanel::Impl {
   void jumpTo(int index) {
     if (index < 0 || index >= int(groups.size()))
       return;
+    keyboardFocus = false;
     selected = groups[index].first;
     scroll = float(groups[index].top);
     if (index < firstLabel || index >= firstLabel + labelCount())
@@ -275,6 +281,7 @@ struct WeaselEmojiPanel::Impl {
       groups.push_back({L"", 0, total(), 0, 0});
       contentHeight = (total() + cols() - 1) / cols() * step;
     }
+    keyboardFocus = false;
     selected = 0;
     resetHover();
     scroll = 0;
@@ -429,7 +436,8 @@ struct WeaselEmojiPanel::Impl {
       int top = itemTop(selected);
       scroll = std::clamp(scroll, float(top + step - viewport), float(top));
       followGroup();
-      hover = -1;
+      resetHover();
+      keyboardFocus = true;
       tip = true;
       repaint();
       return;
@@ -506,7 +514,8 @@ struct WeaselEmojiPanel::Impl {
         }
       }
     }
-    if (index != hover) {
+    if (index != hover || (keyboardFocus && index >= 0)) {
+      keyboardFocus = false;
       hover = index;
       tip = false;
       KillTimer(hwnd, 2);
@@ -557,7 +566,7 @@ struct WeaselEmojiPanel::Impl {
     };
     auto label = [&](const std::wstring& value, float x, float y, float w,
                      float h, int size, UINT color, bool center = true,
-                     bool emoji = false) {
+                     bool emoji = false, bool centerInk = false) {
       auto& f = fonts[emoji ? -size : size];
       if (!f) {
         if (FAILED(write->CreateTextFormat(
@@ -572,19 +581,34 @@ struct WeaselEmojiPanel::Impl {
       // when the user browses the entire symbol catalog.
       if (layouts.size() >= 384)
         clearLayouts();
-      auto& layout = layouts[{value, emoji ? -size : size, w, h, center}];
+      auto& cached = layouts[{value, emoji ? -size : size, w, h, center}];
+      auto& layout = cached.text;
       if (!layout) {
         if (FAILED(write->CreateTextLayout(value.data(), UINT32(value.size()),
                                            f, w, h, &layout)))
           return;
         layout->SetTextAlignment(center ? DWRITE_TEXT_ALIGNMENT_CENTER
                                         : DWRITE_TEXT_ALIGNMENT_LEADING);
+        // Full-width punctuation often has asymmetric side bearings.
+        DWRITE_OVERHANG_METRICS ink{};
+        if (center && SUCCEEDED(layout->GetOverhangMetrics(&ink))) {
+          cached.inkOffset = Point2F((ink.left - ink.right) / 2,
+                                      (ink.top - ink.bottom) / 2);
+        }
       }
       brush->SetColor(ColorF(color));
+      auto origin = Point2F(x, y);
+      if (centerInk) {
+        origin.x += cached.inkOffset.x;
+        origin.y += cached.inkOffset.y;
+        rt->PushAxisAlignedClip(RectF(x, y, x + w, y + h), D2D1_ANTIALIAS_MODE_ALIASED);
+      }
       rt->DrawTextLayout(
-          Point2F(x, y), layout, brush,
+          origin, layout, brush,
           D2D1_DRAW_TEXT_OPTIONS(D2D1_DRAW_TEXT_OPTIONS_CLIP |
                                  D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT));
+      if (centerInk)
+        rt->PopAxisAlignedClip();
     };
     rt->BeginDraw();
     rt->Clear(ColorF(dark ? 0x282828 : 0xeeeeee));
@@ -697,9 +721,11 @@ struct WeaselEmojiPanel::Impl {
         float y = grid + group.itemsTop + offset / columns * step - scroll;
         if (y >= grid + viewport)
           break;
-        if (i == focus || (categories && tab != 1))
+        if (i == hover)
+          box(x + 2, y + 2, cell - 4, step - 4, dark ? 0x303030 : 0xe4e4e4);
+        else if (categories && tab != 1)
           box(x + 2, y + 2, cell - 4, step - 4, surface);
-        if (i == focus)
+        if (keyboardFocus && i == selected)
           box(x + 3, y + 3, cell - 6, step - 6, fg, 5, 2);
         auto& item = catalog.entries[visible[i]];
         int size = item.tab == 1 ? 28
@@ -707,7 +733,7 @@ struct WeaselEmojiPanel::Impl {
                        ? std::clamp(int(cell / (item.text.size() + 1)), 10, 18)
                    : item.text.size() > 3 ? 14
                                           : 21;
-        label(item.text, x, y, cell, step, size, fg, true, item.tab == 1);
+        label(item.text, x, y, cell, step, size, fg, true, item.tab == 1, item.tab == 3);
       }
     }
     rt->PopAxisAlignedClip();
@@ -717,17 +743,19 @@ struct WeaselEmojiPanel::Impl {
           dragging ? accent : muted, bar / 2);
     }
     if (tip && !dragging && !moving && focus >= 0 && focus < total()) {
-      auto& name = catalog.entries[visible[focus]].name;
-      float w = std::min(290.f, 24.f + 16 * name.size());
+      const auto& item = catalog.entries[visible[focus]];
+      const bool symbol = item.tab == 3;
+      const auto& name = symbol ? item.text : item.name;
+      float w = std::clamp(16.f + (symbol ? 16 : 13) * name.size(), 32.f, 272.f);
       float x = std::clamp(
           margin + ((focus - groupFor(focus).first) % columns + .5f) * cell -
               w / 2,
           6.f, width - w - 6);
       float y = grid + itemTop(focus) - scroll;
-      y = y + step + 46 < height ? y + step : y - 41;
-      box(x, y + 2, w, 38, dark ? 0x141414 : 0xd2d2d2);
-      box(x, y, w, 38, surface);
-      label(name, x, y, w, 38, 15, fg);
+      y = y + step + 33 < height ? y + step : y - 31;
+      box(x, y + 1, w, 28, dark ? 0x141414 : 0xd2d2d2);
+      box(x, y, w, 28, surface);
+      label(name, x, y, w, 28, symbol ? 16 : 13, fg, true, false, symbol);
     }
     if (FAILED(rt->EndDraw())) {
       release(brush);

@@ -2443,7 +2443,10 @@ void RimeWithWeaselHandler::_P2cInject(WeaselSessionId ipc_id,
     std::vector<Text> extra_comments;
     std::vector<std::string> cand_utf8;
     std::vector<size_t> eligible;
-    if (parsed_ok && (!single || !effective_context.empty())) {
+    // Rime already ranks standalone words by dictionary and user frequency.
+    // Preserve an explicit contextual-pair preference for complete words.
+    if (parsed_ok && !effective_context.empty() &&
+        (partial_takeover || single || !learned)) {
       cand_utf8.reserve(top_k);
       for (size_t i = 0; i < top_k; ++i)
         cand_utf8.push_back(wtou8(unescape_string(cinfo.candies[i].str)));
@@ -2480,7 +2483,10 @@ void RimeWithWeaselHandler::_P2cInject(WeaselSessionId ipc_id,
       LOG(INFO) << "rerank: context_chars=" << weasel::CountUtf8Codepoints(effective_context)
                 << " syllables=" << parsed.syllables.size()
                 << " eligible=" << eligible.size();
-    if (eligible.size() >= 2) {
+    if (eligible.size() < 2) {
+      std::lock_guard<std::mutex> lock(m_p2c_mutex);
+      m_p2c_sessions[ipc_id].zhiyi_pending = false;
+    } else {
       auto prior = [&](size_t rank, bool neural) {
         return weasel::RankPrior(rank, parsed.syllables.size(),
                                  !effective_context.empty(), learned, neural);
@@ -2507,7 +2513,9 @@ void RimeWithWeaselHandler::_P2cInject(WeaselSessionId ipc_id,
       };
 
       if (want_zhiyi) {
-        std::string zhiyi_id = effective_context + "\n" + parsed.keys;
+        const bool calibrate = !partial_takeover && parsed.syllables.size() == 2;
+        std::string zhiyi_id = (calibrate ? "word\n" : "raw\n") +
+                               effective_context + "\n" + parsed.keys;
         for (const auto& syllable : parsed.syllables)
           zhiyi_id.append("'").append(syllable);
         for (const auto& c : eligible_cands) {
@@ -2590,7 +2598,7 @@ void RimeWithWeaselHandler::_P2cInject(WeaselSessionId ipc_id,
           }
           if (should_request) {
             m_p2c.RequestZhiyi(ipc_id, zhiyi_id, effective_context, parsed.keys,
-                               eligible_cands, syllables_utf8);
+                               eligible_cands, syllables_utf8, calibrate);
           }
         }
       } else if (want_trigram && !effective_context.empty()) {

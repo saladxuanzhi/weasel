@@ -153,6 +153,7 @@ struct P2cEngine::Impl {
   uintptr_t zhiyi_request_key = 0;
   std::string zhiyi_request_identity;
   std::string zhiyi_request_context;
+  bool zhiyi_request_calibrate = false;
   std::string zhiyi_request_keys;
   std::vector<std::string> zhiyi_request_candidates;
   std::vector<std::string> zhiyi_request_syllables;
@@ -461,7 +462,8 @@ void P2cEngine::RequestZhiyi(uintptr_t session_key,
                              const std::string& context_utf8,
                              const std::string& keys,
                              const std::vector<std::string>& candidates_utf8,
-                             const std::vector<std::string>& syllables_utf8) {
+                             const std::vector<std::string>& syllables_utf8,
+                             bool calibrate) {
   if (m_impl->zhiyi_handle == nullptr || m_impl->zhiyi_score_candidates == nullptr ||
       candidates_utf8.empty())
     return;
@@ -470,6 +472,7 @@ void P2cEngine::RequestZhiyi(uintptr_t session_key,
     m_impl->zhiyi_request_key = session_key;
     m_impl->zhiyi_request_identity = identity;
     m_impl->zhiyi_request_context = context_utf8;
+    m_impl->zhiyi_request_calibrate = calibrate;
     m_impl->zhiyi_request_keys = keys;
     m_impl->zhiyi_request_candidates = candidates_utf8;
     m_impl->zhiyi_request_syllables = syllables_utf8;
@@ -550,6 +553,7 @@ void P2cEngine::_Worker(bool run_zhiyi) {
 
     std::string zhiyi_identity;
     std::string zhiyi_context;
+    bool calibrate = false;
     std::vector<std::string> zhiyi_candidates;
     std::vector<std::string> zhiyi_syllables;
 
@@ -581,6 +585,7 @@ void P2cEngine::_Worker(bool run_zhiyi) {
         m_impl->zhiyi_done_seq = seq;
         zhiyi_identity = m_impl->zhiyi_request_identity;
         zhiyi_context = m_impl->zhiyi_request_context;
+        calibrate = m_impl->zhiyi_request_calibrate;
         keys = m_impl->zhiyi_request_keys;
         zhiyi_candidates = m_impl->zhiyi_request_candidates;
         zhiyi_syllables = m_impl->zhiyi_request_syllables;
@@ -624,6 +629,23 @@ void P2cEngine::_Worker(bool run_zhiyi) {
             m_impl->zhiyi_handle, zhiyi_context.c_str(), keys.c_str(),
             cand_ptrs.data(), syl_ptrs.data(),
             static_cast<int>(cand_ptrs.size()), scores.data());
+        // Compare the same words in the same order with and without context.
+        // This removes the model's default preference for one homophone.
+        if (ret >= 0 && calibrate) {
+          lock.lock();
+          if (m_impl->stopping)
+            return;
+          if (m_impl->zhiyi_request_seq != seq)
+            continue;
+          lock.unlock();
+          std::vector<double> baseline(scores.size());
+          ret = m_impl->zhiyi_score_candidates(
+              m_impl->zhiyi_handle, "", keys.c_str(), cand_ptrs.data(),
+              syl_ptrs.data(), static_cast<int>(baseline.size()), baseline.data());
+          if (ret >= 0)
+            for (size_t i = 0; i < scores.size(); ++i)
+              scores[i] -= baseline[i];
+        }
         if (ret < 0)
           scores.clear();
 

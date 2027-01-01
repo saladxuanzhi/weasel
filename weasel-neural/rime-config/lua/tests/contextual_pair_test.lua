@@ -94,7 +94,8 @@ module.fini(env)
 -- 2. Reload & 3-column compaction on fini
 env, commit = setup(true)
 local tsv_after_fini = read_all(tsv_path)
-assert(tsv_after_fini:match("^部署\t模型\t1\n?$"), "compacted 3-column TSV expected")
+assert(tsv_after_fini == "研究\t部署\t1\n部署\t模型\t1\n部署\t研究\t1\n",
+    "compaction must retain all three learned pairs in sorted order")
 commit("部署")
 local result = query(env, {mold, partial, model, cand("符号", 5, "punct")})
 assert(result[1] == model and result[2] == partial and result[4].type == "punct",
@@ -197,6 +198,30 @@ commit("旧模型"); commit("推理"); commit("。")
 commit("大语言模型")
 -- 推力 has exact=1*4 + suffix2=1*1.5 = 5.5; 推理 has exact=0 + suffix2=2*1.5 = 3.0
 assert(query(env, {tui_li, tui_li2})[1] == tui_li2, "exact match must outrank suffix-only match")
+module.fini(env)
+
+-- Stop the translation at the first page, as librime does on early selection.
+clean_files()
+env, commit = setup(true)
+local homophones = {cand("富豪"), cand("符号"), cand("负号")}
+env.engine.context.input = "fuhao"
+local page = coroutine.create(function()
+    local stream = {iter = function()
+        local i = 0
+        return function() i = i + 1; return homophones[i] end
+    end}
+    yield = coroutine.yield
+    module.func(stream, env)
+end)
+assert(coroutine.resume(page))
+assert(coroutine.resume(page))
+commit("符号")
+commit("。")
+query(env, homophones)
+commit("符号")
+commit("。")
+assert(query(env, homophones)[1].text == "符号")
+assert(env.engine.context.contextual_pair_preferred == "符号")
 module.fini(env)
 
 -- 8. Recent manual correction boost (r >= 2, ring buffer max 6, deterministic tie)

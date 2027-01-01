@@ -388,6 +388,12 @@ int main(int argc, char** argv) {
     waitFor([] { return notified == 3; });
     assert(full.ZhiyiResult(1, "id_err", &scores) && scores.empty());
 
+    // A fixed word bias should cancel when comparing with the empty context.
+    full.RequestZhiyi(1, "word", "表情", "fuhao", {"符号", "target"},
+                      {"fu,hao", "fu,hao"}, true);
+    waitFor([&]{ return full.ZhiyiResult(1, "word", &scores); });
+    assert(scores.size() == 2 && scores[0] == 0 && scores[1] == 0);
+
     // An in-flight generation must not block a short contextual request.
     const int previous = entered.load();
     hold_generation = true;

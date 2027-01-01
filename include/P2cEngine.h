@@ -90,7 +90,8 @@ class P2cEngine {
                     const std::string& context_utf8,
                     const std::string& keys,
                     const std::vector<std::string>& candidates_utf8,
-                    const std::vector<std::string>& syllables_utf8);
+                    const std::vector<std::string>& syllables_utf8,
+                    bool calibrate = false);
 
   // 丢弃这个会话的请求与结果。
   void Clear(uintptr_t session_key);

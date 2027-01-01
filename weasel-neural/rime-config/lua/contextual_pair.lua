@@ -299,13 +299,17 @@ function M.func(input, env)
         end
     end
     if prev == "" and not corr_counts then
-        local top
+        -- Rime may stop pulling candidates as soon as a page is full.
+        env.last_input = input_code
+        env.last_top = ""
+        local first = true
         for cand in iter, state do
-            if not top then top = cand.text end
+            if first then
+                env.last_top = cand.text
+                first = false
+            end
             yield(cand)
         end
-        env.last_input = input_code
-        env.last_top = top or ""
         return
     end
     local candidates = {}

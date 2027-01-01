@@ -25,7 +25,12 @@ int main(int argc, char** argv) {
   std::vector<const char*> zai = {"在","再","载","灾","宰","栽"};
   std::vector<const char*> zuo = {"做","作","坐","左","座","昨"};
   std::vector<const char*> de = {"的","得","地"};
+  std::vector<const char*> fuhao = {"符号","富豪","负号","副号","扶好","付好"};
   const std::vector<Example> cases = {
+      {"输入","fuhao","fu,hao","符号",fuhao},
+      {"表情","fuhao","fu,hao","符号",fuhao},
+      {"标点","fuhao","fu,hao","符号",fuhao},
+      {"亿万","fuhao","fu,hao","富豪",fuhao},
       {"我现在","zai","zai","在",zai},
       {"我们明天","zai","zai","再",zai},
       {"请找个地方","zuo","zuo","坐",zuo},
@@ -57,10 +62,20 @@ int main(int argc, char** argv) {
       return 2;
     }
     size_t count = std::string(c.syllables).find(',') == std::string::npos ? 1 : 2;
+    if (count == 2) {
+      std::vector<double> baseline(n);
+      if (zhiyi_score_candidates(z, "", c.keys, c.words.data(), syl.data(),
+                                 n, baseline.data()))
+        return 2;
+      for (int i = 0; i < n; ++i)
+        neural[i] -= baseline[i];
+    }
     for (int i = 0; i < n; ++i)
       scores[i] = weasel::ContextScore(neural[i], 0.6 * lm[i], i, count, true, false);
     auto best = std::max_element(scores.begin(), scores.end()) - scores.begin();
     bool hit = std::string(c.words[best]) == c.expected;
+    if (std::string(c.keys) == "fuhao")
+      contextual_pair &= hit;
     if (std::string(c.keys) == "quanli") {
       // A six-item first page followed by the expected homophone.
       std::vector<std::string> words(c.words.begin(), c.words.end());
