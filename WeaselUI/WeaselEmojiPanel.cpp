@@ -11,6 +11,7 @@
 #include <windowsx.h>
 #include <mutex>
 #include <map>
+#include <tuple>
 #include <cmath>
 #include <cctype>
 #include <iterator>
@@ -28,7 +29,8 @@ namespace {
 using namespace D2D1;
 constexpr UINT showPanel = WM_APP + 80, hidePanel = WM_APP + 81,
                panelKey = WM_APP + 82, saved = WM_APP + 83;
-constexpr int width = 454, height = 388, grid = 218, step = 62;
+constexpr int width = 360, height = 320, grid = 180, step = 52;
+constexpr int margin = 16, tabWidth = 42, viewport = height - grid - 8;
 std::wstring decode(const char* data, int bytes) {
   int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, data, bytes,
                               nullptr, 0);
@@ -94,14 +96,23 @@ struct WeaselEmojiPanel::Impl {
   EmojiCatalog catalog;
   std::vector<size_t> visible;
   int tab = 0, section = -1, selected = 0, hover = -1;
-  float scale = 1, scroll = 0, goal = 0;
+  float scale = 1, scroll = 0, grabOffset = 0;
+  bool dragging = false, ignoreRelease = false;
   bool categories = false, tip = false, wasDown = false;
   ID2D1Factory* factory = nullptr;
   ID2D1HwndRenderTarget* rt = nullptr;
   ID2D1SolidColorBrush* brush = nullptr;
   IDWriteFactory* write = nullptr;
   std::map<int, IDWriteTextFormat*> fonts;
+  using LayoutKey = std::tuple<std::wstring, int, float, float, bool>;
+  std::map<LayoutKey, IDWriteTextLayout*> layouts;
+  void clearLayouts() {
+    for (auto& entry : layouts)
+      release(entry.second);
+    layouts.clear();
+  }
   ~Impl() {
+    clearLayouts();
     if (hwnd)
       DestroyWindow(hwnd);
     for (auto& f : fonts)
@@ -142,20 +153,51 @@ struct WeaselEmojiPanel::Impl {
                       : int(visible.size());
   }
   float maximum() const {
-    return float(std::max(
-        0, (total() + cols() - 1) / cols() * step - (height - grid - 8)));
+    return float(
+        std::max(0, (total() + cols() - 1) / cols() * step - viewport));
   }
   void repaint() { InvalidateRect(hwnd, nullptr, FALSE); }
+  float thumbSize() const {
+    return std::max(24.f, float(viewport * viewport) / (viewport + maximum()));
+  }
+  float thumbTop() const {
+    return grid + scroll * (viewport - thumbSize()) / maximum();
+  }
+  void resetHover() {
+    hover = -1;
+    tip = false;
+    KillTimer(hwnd, 2);
+  }
+  void stopDrag() {
+    if (!dragging)
+      return;
+    dragging = false;
+    ignoreRelease = true;
+    if (GetCapture() == hwnd)
+      ReleaseCapture();
+    repaint();
+  }
+  void dragTo(float y) {
+    const float travel = viewport - thumbSize();
+    if (travel <= 0)
+      return;
+    float fraction = std::clamp((y - grid - grabOffset) / travel, 0.f, 1.f);
+    if (scroll != fraction * maximum()) {
+      scroll = fraction * maximum();
+      repaint();
+    }
+  }
   void refresh() {
+    stopDrag();
     visible = catalog.Filter(
         tab, section < 0 ? L"" : catalog.sections[tab][section], query);
     selected = 0;
-    hover = -1;
-    tip = false;
-    scroll = goal = 0;
+    resetHover();
+    scroll = 0;
     repaint();
   }
   void close() {
+    stopDrag();
     open = false;
     pending.clear();
     ++epoch;
@@ -194,8 +236,15 @@ struct WeaselEmojiPanel::Impl {
     if (y + h > area.bottom)
       y = pt.y - h - int(32 * scale);
     y = std::clamp(y, area.top, area.bottom - h);
-    release(brush);
-    release(rt);
+    if (rt &&
+        (rt->GetPixelSize().width != UINT(w) ||
+         rt->GetPixelSize().height != UINT(h)) &&
+        FAILED(rt->Resize(SizeU(w, h)))) {
+      release(brush);
+      release(rt);
+    }
+    if (rt)
+      rt->SetDpi(96 * scale, 96 * scale);
     SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h,
                  SWP_NOACTIVATE | SWP_SHOWWINDOW);
     wasDown = GetAsyncKeyState(VK_LBUTTON) < 0;
@@ -276,10 +325,10 @@ struct WeaselEmojiPanel::Impl {
                 : k == ibus::Down  ? cols()
                                    : 0;
     if (delta) {
+      stopDrag();
       selected = std::clamp(selected + delta, 0, std::max(0, total() - 1));
       int top = selected / cols() * step;
-      goal = scroll = std::clamp(
-          scroll, float(top + step - (height - grid - 8)), float(top));
+      scroll = std::clamp(scroll, float(top + step - viewport), float(top));
       hover = -1;
       tip = true;
       repaint();
@@ -301,27 +350,27 @@ struct WeaselEmojiPanel::Impl {
   }
   void pointer(float x, float y, bool click) {
     if (click) {
-      if (y < 44 && x > 402) {
+      if (y < 34 && x >= width - 34) {
         close();
         return;
       }
-      if (y >= 45 && y < 106 && x >= 22 && x < 246) {
-        tab = int((x - 22) / 56);
+      if (y >= 34 && y < 84 && x >= margin && x < margin + 4 * tabWidth) {
+        tab = int((x - margin) / tabWidth);
         section = -1;
         query.clear();
         categories = false;
         refresh();
         return;
       }
-      if (y >= 117 && y < 162) {
-        if (x > 390) {
+      if (y >= 94 && y < 128) {
+        if (x > width - 48) {
           query.clear();
           categories = false;
           refresh();
         }
         return;
       }
-      if (y >= 168 && y < grid && query.empty()) {
+      if (y >= 134 && y < grid && query.empty()) {
         if (!tab)
           tab = 1;
         categories = !categories;
@@ -330,9 +379,9 @@ struct WeaselEmojiPanel::Impl {
       }
     }
     int index = -1;
-    if (y >= grid && x >= 20 && x < width - 20) {
+    if (y >= grid && y < grid + viewport && x >= margin && x < width - margin) {
       index = int((y - grid + scroll) / step) * cols() +
-              int((x - 20) * cols() / (width - 40));
+              int((x - margin) * cols() / (width - 2 * margin));
       if (index >= total())
         index = -1;
     }
@@ -363,7 +412,9 @@ struct WeaselEmojiPanel::Impl {
       auto props = RenderTargetProperties();
       props.dpiX = props.dpiY = 96 * scale;
       if (FAILED(factory->CreateHwndRenderTarget(
-              props, HwndRenderTargetProperties(hwnd, SizeU(r.right, r.bottom)),
+              props,
+              HwndRenderTargetProperties(hwnd, SizeU(r.right, r.bottom),
+                                         D2D1_PRESENT_OPTIONS_IMMEDIATELY),
               &rt)))
         return;
       if (FAILED(rt->CreateSolidColorBrush(ColorF(0), &brush))) {
@@ -396,37 +447,84 @@ struct WeaselEmojiPanel::Impl {
         f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
       }
-      f->SetTextAlignment(center ? DWRITE_TEXT_ALIGNMENT_CENTER
-                                 : DWRITE_TEXT_ALIGNMENT_LEADING);
+      // Reuse shaped glyphs during hover and scrolling. Bound memory even
+      // when the user browses the entire symbol catalog.
+      if (layouts.size() >= 384)
+        clearLayouts();
+      auto& layout = layouts[{value, emoji ? -size : size, w, h, center}];
+      if (!layout) {
+        if (FAILED(write->CreateTextLayout(value.data(), UINT32(value.size()),
+                                           f, w, h, &layout)))
+          return;
+        layout->SetTextAlignment(center ? DWRITE_TEXT_ALIGNMENT_CENTER
+                                        : DWRITE_TEXT_ALIGNMENT_LEADING);
+      }
       brush->SetColor(ColorF(color));
-      rt->DrawText(
-          value.data(), UINT32(value.size()), f, RectF(x, y, x + w, y + h),
-          brush,
+      rt->DrawTextLayout(
+          Point2F(x, y), layout, brush,
           D2D1_DRAW_TEXT_OPTIONS(D2D1_DRAW_TEXT_OPTIONS_CLIP |
                                  D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT));
     };
     rt->BeginDraw();
     rt->Clear(ColorF(dark ? 0x282828 : 0xeeeeee));
-    label(L"表情符号等", 20, 7, 84, 34, 15, fg, false);
+    label(L"表情符号等", margin, 2, 68, 30, 12, fg, false);
     std::wstring hotkey(opts.hotkey.begin(), opts.hotkey.end());
-    label(hotkey, 108, 8, 230, 32, 13, muted, false);
-    label(L"×", 404, 1, 42, 40, 23, fg);
-    const wchar_t* tabs[] = {L"♡", L"☺", L";-)", L"% Δ"};
-    for (int i = 0; i < 4; ++i) {
-      float x = 22.f + i * 56;
-      label(tabs[i], x, 46, 54, 46, i < 2 ? 24 : 18, fg);
-      if (tab == i)
-        box(x + 16, 95, 22, 4, accent, 2);
-    }
-    box(22, 119, 410, 42, surface);
+    if (hotkey.find(L"Control+") == 0)
+      hotkey.replace(0, 7, L"Ctrl");
+    label(hotkey, 86, 2, 210, 30, 11, muted, false);
     brush->SetColor(ColorF(fg));
-    rt->DrawEllipse(Ellipse(Point2F(52, 137), 7, 7), brush, 1.5f);
-    rt->DrawLine(Point2F(57, 142), Point2F(63, 148), brush, 1.5f);
-    label(query.empty() ? L"搜索" : query, 79, 119, 310, 40, 17,
+    auto line = [&](float x, float y, float u, float v) {
+      rt->DrawLine(Point2F(x, y), Point2F(u, v), brush, 1.15f);
+    };
+    line(338, 11, 347, 20);
+    line(347, 11, 338, 20);
+    for (int i = 0; i < 4; ++i) {
+      float x = margin + (i + .5f) * tabWidth;
+      constexpr float y = 57;
+      brush->SetColor(ColorF(fg));
+      auto ring = [&](float dx, float dy, float radius) {
+        rt->DrawEllipse(Ellipse(Point2F(x + dx, y + dy), radius, radius), brush,
+                        1.1f);
+      };
+      if (i == 0) {
+        // Recent items
+        ring(0, 0, 7.5f);
+        line(x, y - 5, x, y);
+        line(x, y, x + 4, y + 2);
+      } else if (i == 1) {
+        ring(0, 0, 7.5f);
+        for (float dx : {-2.6f, 2.6f})
+          rt->FillEllipse(Ellipse(Point2F(x + dx, y - 1.6f), 1, 1), brush);
+        for (int j = -4; j < 4; ++j)
+          line(x + j, y + 4 - j * j * .14f, x + j + 1,
+               y + 4 - (j + 1) * (j + 1) * .14f);
+      } else if (i == 2) {
+        label(L";-)", x - 18, y - 15, 36, 28, 16, fg);
+      } else {
+        ring(-6, -6, 1.5f);
+        ring(-1, -1, 1.5f);
+        line(x - 7, y, x, y - 7);
+        line(x + 3, y - 6, x + 8, y - 6);
+        line(x + 7, y - 6, x + 6, y - 1);
+        line(x + 4, y - 6, x + 3, y - 1);
+        line(x - 8, y + 7, x - 4, y + 1);
+        line(x - 4, y + 1, x, y + 7);
+        line(x, y + 7, x - 8, y + 7);
+        line(x + 2, y + 4, x + 8, y + 4);
+        line(x + 5, y + 1, x + 5, y + 7);
+      }
+      if (tab == i)
+        box(x - 8, 76, 16, 3, accent, 1.5f);
+    }
+    box(margin, 94, width - 2 * margin, 34, surface);
+    brush->SetColor(ColorF(fg));
+    rt->DrawEllipse(Ellipse(Point2F(36, 109), 5, 5), brush, 1.2f);
+    line(40, 113, 45, 118);
+    label(query.empty() ? L"搜索" : query, 60, 94, 250, 32, 14,
           query.empty() ? muted : fg, false);
     if (!query.empty())
-      label(L"×", 390, 119, 40, 40, 18, muted);
-    box(23, 158, 408, 3, accent, 1);
+      label(L"×", width - 48, 94, 32, 32, 16, muted);
+    box(margin, 126, width - 2 * margin, 2, accent, 1);
     const wchar_t* titles[] = {L"最近使用", L"表情符号", L"颜文字",
                                L"特殊符号"};
     std::wstring title =
@@ -434,50 +532,50 @@ struct WeaselEmojiPanel::Impl {
         : categories   ? L"选择分类"
         : section >= 0 ? catalog.sections[tab][section]
                        : titles[tab == 0 && !catalog.HasRecent() ? 1 : tab];
-    label(title, 22, 171, 364, 42, 18, fg, false);
+    label(title, margin, 138, 285, 36, 15, fg, false);
     if (query.empty()) {
-      box(401, 178, 30, 30, surface);
-      label(categories ? L"‹" : L"›", 401, 176, 30, 32, 23, fg);
+      box(320, 144, 24, 24, surface);
+      label(categories ? L"‹" : L"›", 320, 142, 24, 26, 18, fg);
     }
     if (total() == 0)
-      label(L"没有找到匹配项", 20, 240, 414, 44, 16, muted);
-    rt->PushAxisAlignedClip(RectF(0, grid, width, height),
+      label(L"没有找到匹配项", margin, 200, width - 2 * margin, 40, 14, muted);
+    rt->PushAxisAlignedClip(RectF(0, grid, width, grid + viewport),
                             D2D1_ANTIALIAS_MODE_ALIASED);
     int columns = cols();
-    float cell = float(width - 40) / columns;
+    float cell = float(width - 2 * margin) / columns;
     int focus = hover >= 0 ? hover : selected;
     for (int i = int(scroll / step) * columns; i < total(); ++i) {
-      float x = 20 + i % columns * cell, y = grid + i / columns * step - scroll;
-      if (y >= height)
+      float x = margin + i % columns * cell,
+            y = grid + i / columns * step - scroll;
+      if (y >= grid + viewport)
         break;
       if (i == focus) {
         box(x + 2, y + 2, cell - 4, step - 4, surface);
         box(x + 3, y + 3, cell - 6, step - 6, fg, 5, 2);
       }
       if (categories)
-        label(i ? catalog.sections[tab][i - 1] : L"全部", x, y, cell, step, 16,
+        label(i ? catalog.sections[tab][i - 1] : L"全部", x, y, cell, step, 13,
               fg);
       else {
         auto& item = catalog.entries[visible[i]];
-        int size = item.tab == 1 ? 34
+        int size = item.tab == 1 ? 28
                    : item.tab == 2
                        ? std::clamp(int(cell / (item.text.size() + 1)), 10, 18)
                    : item.text.size() > 3 ? 14
-                                          : 24;
+                                          : 21;
         label(item.text, x, y, cell, step, size, fg, true, item.tab == 1);
       }
     }
     rt->PopAxisAlignedClip();
     if (maximum() > 0) {
-      float span = height - grid - 12,
-            thumb = std::max(26.f, span * span / (maximum() + span));
-      box(width - 8, grid + scroll / maximum() * (span - thumb), 3, thumb,
-          muted, 2);
+      float bar = dragging ? 6.f : 3.f;
+      box(width - 6 - bar / 2, thumbTop(), bar, thumbSize(),
+          dragging ? accent : muted, bar / 2);
     }
-    if (tip && !categories && focus >= 0 && focus < total()) {
+    if (tip && !dragging && !categories && focus >= 0 && focus < total()) {
       auto& name = catalog.entries[visible[focus]].name;
       float w = std::min(290.f, 24.f + 16 * name.size());
-      float x = std::clamp(20 + (focus % columns + .5f) * cell - w / 2, 6.f,
+      float x = std::clamp(margin + (focus % columns + .5f) * cell - w / 2, 6.f,
                            width - w - 6);
       float y = grid + focus / columns * step - scroll;
       y = y + step + 46 < height ? y + step : y - 41;
@@ -546,11 +644,15 @@ struct WeaselEmojiPanel::Impl {
       close();
       return 0;
     }
+    if (msg == WM_CAPTURECHANGED || msg == WM_CANCELMODE)
+      stopDrag();
     if (open) {
       switch (msg) {
         case WM_TIMER: {
           if (w == 2) {
             KillTimer(hwnd, 2);
+            if (dragging || hover < 0)
+              return 0;
             tip = true;
             repaint();
             return 0;
@@ -562,40 +664,73 @@ struct WeaselEmojiPanel::Impl {
           bool down = GetAsyncKeyState(VK_LBUTTON) < 0;
           if ((!owner && GetAsyncKeyState(VK_ESCAPE) < 0) ||
               GetForegroundWindow() != target ||
-              (down && !wasDown && WindowFromPoint(pt) != hwnd)) {
+              (!dragging && down && !wasDown && WindowFromPoint(pt) != hwnd)) {
             close();
             return 0;
           }
           wasDown = down;
-          if (scroll != goal) {
-            scroll = std::abs(goal - scroll) < 1
-                         ? goal
-                         : scroll + (goal - scroll) * .32f;
-            repaint();
+          // A non-activating popup can lose mouse messages outside its
+          // bounds. Continue tracking the thumb without taking input focus.
+          if (dragging &&
+              (!down || GetCapture() != hwnd || WindowFromPoint(pt) != hwnd)) {
+            ScreenToClient(hwnd, &pt);
+            dragTo(pt.y / scale);
+            if (!down)
+              stopDrag();
           }
           return 0;
         }
         case WM_MOUSELEAVE:
-          hover = -1;
-          tip = false;
-          KillTimer(hwnd, 2);
-          repaint();
+          if (!dragging && (hover >= 0 || tip)) {
+            resetHover();
+            repaint();
+          }
           return 0;
+        case WM_LBUTTONDOWN: {
+          ignoreRelease = false;
+          float x = GET_X_LPARAM(l) / scale, y = GET_Y_LPARAM(l) / scale;
+          if (x >= width - margin && y >= grid && y < grid + viewport &&
+              maximum() > 0) {
+            resetHover();
+            float offset = y - thumbTop();
+            grabOffset =
+                offset >= 0 && offset <= thumbSize() ? offset : thumbSize() / 2;
+            dragging = true;
+            wasDown = true;
+            SetCapture(hwnd);
+            dragTo(y);
+            repaint();
+          }
+          return 0;
+        }
         case WM_MOUSEMOVE: {
+          if (dragging) {
+            dragTo(GET_Y_LPARAM(l) / scale);
+            return 0;
+          }
           TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd, 0};
           TrackMouseEvent(&track);
           pointer(GET_X_LPARAM(l) / scale, GET_Y_LPARAM(l) / scale, false);
           return 0;
         }
         case WM_LBUTTONUP:
+          if (ignoreRelease)
+            return 0;
+          if (dragging) {
+            dragTo(GET_Y_LPARAM(l) / scale);
+            stopDrag();
+            return 0;
+          }
           pointer(GET_X_LPARAM(l) / scale, GET_Y_LPARAM(l) / scale, true);
           return 0;
         case WM_MOUSEWHEEL:
-          goal = std::clamp(goal - GET_WHEEL_DELTA_WPARAM(w) * step / 120.f,
-                            0.f, maximum());
-          hover = -1;
-          tip = false;
-          KillTimer(hwnd, 2);
+          if (!dragging) {
+            resetHover();
+            scroll =
+                std::clamp(scroll - GET_WHEEL_DELTA_WPARAM(w) * step / 120.f,
+                           0.f, maximum());
+            repaint();
+          }
           return 0;
       }
     }

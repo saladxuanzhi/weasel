@@ -1,7 +1,8 @@
 #pragma once
 #include <algorithm>
 #include <ctime>
-#include <set>
+#include <string_view>
+#include <unordered_set>
 #include <sstream>
 #include <vector>
 #include <string>
@@ -18,33 +19,48 @@ class EmojiCatalog {
     long long when;
   };
   std::vector<Recent> recent;
+  std::vector<size_t> byTab[4];
 
  public:
   std::vector<Emoji> entries;
   std::vector<std::wstring> sections[4];
   void Load(const std::wstring& data) {
-    std::wistringstream input(data);
-    std::wstring line;
-    while (std::getline(input, line)) {
+    std::unordered_set<std::wstring_view> seen[4];
+    std::wstring_view remaining(data);
+    while (!remaining.empty()) {
+      auto end = remaining.find(L'\n');
+      auto line = remaining.substr(0, end);
+      remaining.remove_prefix(end == remaining.npos ? remaining.size()
+                                                    : end + 1);
       if (!line.empty() && line.back() == L'\r')
-        line.pop_back();
-      std::wistringstream fields(line);
+        line.remove_suffix(1);
+      auto field = [&]() {
+        auto tab = line.find(L'\t');
+        auto value = line.substr(0, tab);
+        line.remove_prefix(tab == line.npos ? line.size() : tab + 1);
+        return value;
+      };
+      auto group = field();
       Emoji item;
-      std::wstring group;
-      if (!std::getline(fields, group, L'\t') ||
-          !std::getline(fields, item.section, L'\t') ||
-          !std::getline(fields, item.text, L'\t') ||
-          !std::getline(fields, item.name, L'\t') ||
-          !std::getline(fields, item.words, L'\t') || item.text.empty())
+      item.section = field();
+      auto text = field();
+      if (text.empty())
         continue;
-      std::getline(fields, item.codes, L'\t');
-      std::getline(fields, item.nameCodes);
+      item.text = text;
+      item.name = field();
+      if (line.empty())
+        continue;
+      item.words = field();
+      item.codes = field();
+      item.nameCodes = line;
       item.nameCodes = L" " + item.nameCodes + L" ";
       item.tab = group == L"emoji" ? 1 : group == L"kaomoji" ? 2 : 3;
       auto& cats = sections[item.tab];
       if (std::find(cats.begin(), cats.end(), item.section) == cats.end())
         cats.push_back(item.section);
       item.codes = L" " + item.codes + L" ";
+      if (seen[item.tab].insert(text).second)
+        byTab[item.tab].push_back(entries.size());
       entries.push_back(std::move(item));
     }
   }
@@ -76,7 +92,9 @@ class EmojiCatalog {
         return matches;
       tab = 1;
     }
-    std::set<std::wstring> seen;
+    if (query.empty() && section.empty() && tab >= 1 && tab <= 3)
+      return byTab[tab];
+    std::unordered_set<std::wstring_view> seen;
     auto prefix = L" " + query, exact = prefix + L" ";
     for (size_t i = 0; i < entries.size(); ++i) {
       auto& item = entries[i];
